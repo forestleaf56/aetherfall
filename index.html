@@ -12375,12 +12375,343 @@ const _sg2 = startGame; startGame = function (s, n) {
   _sg2(s, n);
   const mm = $('#mm'); if (mm && !$('#netStat')) { const d = el('div', ''); d.id = 'netStat'; d.style.fontSize = '11px'; mm.appendChild(d); }
   const mb = $('#menuBar'); if (mb && !$('#mbSocial')) { const b = el('div', 'mb', IS_TOUCH ? 'Social' : 'Soc<span>O</span>'); b.id = 'mbSocial'; b.title = 'Social: friends & parties'; b.onclick = () => UI.toggle('social', () => UI.renderSocial()); mb.insertBefore(b, mb.children[IS_TOUCH ? 1 : 4] || null); }
-  const url = netDefaultUrl(); if (url) netConnect(url);
+  netStart();
 };
 addEventListener('keydown', e => { if (!G.started || (document.activeElement && document.activeElement.tagName === 'INPUT')) return; if (e.key.toLowerCase() === 'o' && !e.repeat) UI.toggle('social', () => UI.renderSocial()); });
 const _rs2 = UI.renderSystem; UI.renderSystem = function () { _rs2.call(UI); const W = UI.wins.sys; const row = W.body.querySelector('[data-open]'); if (row) { const b = el('button', 'btn small gold', 'Social'); b.onclick = () => { UI.close('sys'); UI.socialTab = NET.on ? 'friends' : 'server'; UI.renderSocial(); }; row.parentNode.insertBefore(b, row); } };
 // enemies get stable network ids & deterministic levels (see spawnEnemies)
 const _spE = spawnEnemies; spawnEnemies = function () { _spE(); SPAWNED.forEach((e, i) => e.netIdx = i); };
+
+/* ==========================================================================
+   Section 14: Serverless multiplayer — no hosting needed.
+   Every copy of the game connects to free public MQTT relays over secure
+   WebSockets (with failover), plus BroadcastChannel for tabs on the same
+   device. Worlds: the shared global world, "my network" (same public IP)
+   or a private world (name + password). Payloads are AES-GCM encrypted
+   with a key derived from the world secret; whispers, invites and gifts
+   are end-to-end encrypted with per-player ECDH keys. This layer speaks
+   the same message protocol as server.js, so all social features work.
+   ========================================================================== */
+const RELAY_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const te = new TextEncoder(), td = new TextDecoder();
+const hexOf = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+const b64e = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); };
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const rid = (n = 8) => hexOf(crypto.getRandomValues(new Uint8Array(n)));
+
+/* ---------------- tiny MQTT 3.1.1 client over WebSocket (QoS 0) ---------------- */
+const mqStr = s => { const b = te.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+const mqVar = n => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; o.push(d); } while (n > 0); return o; };
+const mqPkt = (h, body) => { const head = [h, ...mqVar(body.length)]; const u = new Uint8Array(head.length + body.length); u.set(head); u.set(body, head.length); return u; };
+class MiniMqtt {
+  constructor(url, cid) { this.url = url; this.cid = cid; this.subs = new Set(); this.pid = 1; this.buf = new Uint8Array(0); this.ok = false; this.onmessage = null; this.onstate = null; }
+  connect(timeout = 7000) {
+    return new Promise((res, rej) => {
+      let ws; try { ws = new WebSocket(this.url, ['mqtt']); } catch (e) { return rej(e); }
+      this.ws = ws; ws.binaryType = 'arraybuffer'; const t = setTimeout(() => { try { ws.close(); } catch (e) { } rej(new Error('timeout')); }, timeout);
+      ws.onopen = () => ws.send(mqPkt(0x10, [...mqStr('MQTT'), 4, 0x02, 0, 60, ...mqStr(this.cid)]));
+      ws.onmessage = e => { const d = new Uint8Array(e.data); const nb = new Uint8Array(this.buf.length + d.length); nb.set(this.buf); nb.set(d, this.buf.length); this.buf = nb;
+        this.parse((type, flags, body) => {
+          if (type === 2) { clearTimeout(t); if (body[1] === 0) { this.ok = true; for (const s of this.subs) this._sub(s); this.ping = setInterval(() => this.send(new Uint8Array([0xc0, 0])), 30000); res(); } else rej(new Error('refused')); }
+          else if (type === 3) { const tl = (body[0] << 8) | body[1]; const topic = td.decode(body.subarray(2, 2 + tl)); let off = 2 + tl; if ((flags >> 1) & 3) off += 2; this.onmessage && this.onmessage(topic, td.decode(body.subarray(off))); }
+        }); };
+      ws.onerror = () => { }; ws.onclose = () => { clearTimeout(t); clearInterval(this.ping); const was = this.ok; this.ok = false; if (was) this.onstate && this.onstate(false); else rej(new Error('closed')); };
+    });
+  }
+  parse(cb) { for (;;) { const b = this.buf; if (b.length < 2) return; let mul = 1, len = 0, i = 1, d; do { if (i >= b.length) return; d = b[i++]; len += (d & 127) * mul; mul *= 128; } while (d & 128); if (b.length < i + len) return; const body = b.slice(i, i + len); this.buf = b.slice(i + len); cb(b[0] >> 4, b[0] & 15, body); } }
+  send(u8) { if (this.ws && this.ws.readyState === 1) this.ws.send(u8); }
+  _sub(t) { const id = (this.pid++ & 0xffff) || 1; this.send(mqPkt(0x82, [id >> 8, id & 255, ...mqStr(t), 0])); }
+  subscribe(t) { if (this.subs.has(t)) return; this.subs.add(t); if (this.ok) this._sub(t); }
+  unsubscribe(t) { if (!this.subs.delete(t) || !this.ok) return; const id = (this.pid++ & 0xffff) || 1; this.send(mqPkt(0xa2, [id >> 8, id & 255, ...mqStr(t)])); }
+  publish(t, text, retain) { const p = te.encode(text); const body = new Uint8Array(mqStr(t).length + p.length); const ts = mqStr(t); body.set(ts); body.set(p, ts.length); this.send(mqPkt(retain ? 0x31 : 0x30, body)); }
+  close() { clearInterval(this.ping); try { this.send(new Uint8Array([0xe0, 0])); this.ws && this.ws.close(); } catch (e) { } }
+}
+
+/* ---------------- settings ---------------- */
+function netPrefs() { try { return Object.assign({ mode: 'auto', name: '', pass: '', url: '', broker: '' }, JSON.parse(localStorage.getItem('aetherfall_net') || '{}')); } catch (e) { return { mode: 'auto', name: '', pass: '', url: '', broker: '' }; } }
+function setNetPrefs(p) { try { localStorage.setItem('aetherfall_net', JSON.stringify(p)); } catch (e) { } }
+async function servedByWorldServer() {
+  if (!(location.protocol === 'http:' || location.protocol === 'https:') || /github\.io$/.test(location.hostname)) return false;
+  try { const r = await fetch('/health', { cache: 'no-store' }); const j = await r.json(); return !!(j && j.ok && j.version); } catch (e) { return false; }
+}
+async function netStart() {
+  const p = netPrefs();
+  if (p.mode === 'off') { netDisconnect(); return; }
+  if (p.mode === 'server' && p.url) { NET.mode = 'server'; return netConnect(p.url); }
+  if (p.mode === 'auto' && await servedByWorldServer()) { NET.mode = 'server'; return netConnect(netDefaultUrl()); }
+  return relayStart(p.mode === 'lan' ? { kind: 'lan' } : p.mode === 'private' && p.name ? { kind: 'private', name: p.name, pass: p.pass } : { kind: 'global' });
+}
+
+/* ---------------- relay world ---------------- */
+const R2 = { peers: new Map(), cells: new Set(), party: null, pubads: new Map(), enemyHits: new Map(), seen: new Set(), dmKeys: new Map(), presT: 0, stT: 0, lastSt: '' };
+const clockHour = () => (Date.now() / 60000) % 24; // shared day/night: 1 real minute = 1 game hour, same for everyone
+async function relayKeys(secret) {
+  const topic = hexOf(await crypto.subtle.digest('SHA-256', te.encode('aetherfall-topic|' + secret))).slice(0, 24);
+  const base = await crypto.subtle.importKey('raw', te.encode(secret), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: te.encode('aetherfall-v1'), iterations: 60000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return { topic, key };
+}
+async function ecdhIdentity() {
+  const S = G.save; if (!S.netKey) { const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']); S.netKey = { priv: await crypto.subtle.exportKey('jwk', kp.privateKey), pub: await crypto.subtle.exportKey('jwk', kp.publicKey) }; saveGame(true); }
+  return { pub: S.netKey.pub, priv: await crypto.subtle.importKey('jwk', S.netKey.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']) };
+}
+async function dmKey(peerId, pubJwk) {
+  if (R2.dmKeys.has(peerId)) return R2.dmKeys.get(peerId);
+  const pj = pubJwk || (R2.peers.get(peerId) || {}).pub || ((G.save.netFriends || []).find(f => f.id === peerId) || {}).pub; if (!pj || pj.kty !== 'EC') return null;
+  const pub = await crypto.subtle.importKey('jwk', pj, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const k = await crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, R2.ecdh.priv, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); R2.dmKeys.set(peerId, k); return k;
+}
+const seal = async (key, obj) => { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(obj))); return b64e(iv) + '.' + b64e(ct); };
+const unseal = async (key, s) => { const [iv, ct] = s.split('.'); return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(iv) }, key, b64d(ct)))); };
+async function relayStart(world) {
+  relayStop(); NET.mode = 'relay'; NET.want = true; NET.status = 'connecting'; UI.dirtyNet = true;
+  const ids = netIds(); R2.me = ids.id; R2.ecdh = await ecdhIdentity(); R2.world = world;
+  let secret;
+  if (world.kind === 'lan') { let ip = null; try { const r = await fetch('https://api.ipify.org?format=json', { cache: 'no-store' }); ip = (await r.json()).ip; } catch (e) { } if (!ip) { UI.log('Could not detect your network (no internet?). Playing with other tabs on this device only.', 'err'); ip = 'device-' + ids.id; } secret = 'net:' + ip; }
+  else if (world.kind === 'private') secret = 'room:' + world.name.trim().toLowerCase() + ':' + (world.pass || '');
+  else secret = 'world:global-v1';
+  const { topic, key } = await relayKeys(secret); R2.base = 'aetherfall/v1/' + topic; R2.key = key; R2.worldLabel = world.kind === 'lan' ? 'Your local network' : world.kind === 'private' ? `Private world "${world.name}"` : 'Shared online world';
+  R2.bc = new BroadcastChannel('aetherfall-' + topic); R2.bc.onmessage = e => relayRecv(e.data.t, e.data.d);
+  // welcome as if from a server, then announce ourselves
+  NET.status = 'local'; netHandle({ t: 'welcome', you: { id: R2.me, name: G.save.name }, hour: clockHour(), players: [], friends: relayFriendList(), reqs: G.save.netReqs || [], party: null, pubparties: [], mail: [], enemies: [] });
+  NET.status = 'local'; relayPresence(true); relayCells(true);
+  R2.timer = setInterval(relayHeartbeat, 1000);
+  relayConnect(0);
+}
+async function relayConnect(attempt) {
+  if (NET.mode !== 'relay' || !NET.want) return; const pref = netPrefs().broker; const list = pref ? [pref] : RELAY_BROKERS; const start = +(localStorage.getItem('aetherfall_broker_i') || 0);
+  for (let i = 0; i < list.length; i++) {
+    if (NET.mode !== 'relay' || !NET.want) return; const url = list[(i + start) % list.length];
+    const m = new MiniMqtt(url, 'af-' + R2.me.slice(1, 11) + '-' + rid(2)); m.onmessage = (t, s) => relayRecv(t, s);
+    for (const t of relayTopics()) m.subscribe(t);
+    try { await m.connect(); if (NET.mode !== 'relay' || !NET.want) return m.close();
+      R2.mq = m; R2.broker = url; try { localStorage.setItem('aetherfall_broker_i', String(list.indexOf(url))); } catch (e) { } NET.status = 'online'; UI.dirtyNet = true; NET.url = url;
+      UI.log(`<b>Online:</b> ${esc(R2.worldLabel)} — connected through a public relay, no server needed. Press <b>O</b> for friends and parties.`, 'sys'); relayPresence(true);
+      m.onstate = up => { if (!up && NET.mode === 'relay') { R2.mq = null; NET.status = 'local'; UI.dirtyNet = true; UI.log('Relay connection lost — reconnecting…', 'err'); setTimeout(() => relayConnect(attempt + 1), Math.min(30000, 2000 * (attempt + 1))); } };
+      return;
+    } catch (e) { m.close(); }
+  }
+  NET.status = 'local'; UI.dirtyNet = true; if (attempt === 0) UI.log('Could not reach the public relays — playing with other tabs on this device only. Retrying in the background.', 'err');
+  R2.retry = setTimeout(() => relayConnect(attempt + 1), Math.min(60000, 5000 * (attempt + 1)));
+}
+function relayStop() {
+  clearInterval(R2.timer); clearTimeout(R2.retry);
+  if (R2.mq || R2.bc) relayPub('all', { k: 'bye' });
+  const mq = R2.mq, bc = R2.bc; R2.mq = null; R2.bc = null; setTimeout(() => { mq && mq.close(); bc && bc.close(); }, 200);
+  R2.peers.clear(); R2.cells.clear(); R2.party = null; R2.pubads.clear(); R2.dmKeys.clear();
+}
+function relayTopics() { const b = R2.base; const t = [b + '/all', b + '/u/' + R2.me + '/dm', b + '/u/' + R2.me + '/mail/+']; for (const c of R2.cells) t.push(b + '/c/' + c); if (R2.party) t.push(b + '/p/' + R2.party.pid); return t; }
+function relaySub(t) { R2.mq && R2.mq.subscribe(t); } function relayUnsub(t) { R2.mq && R2.mq.unsubscribe(t); }
+async function relayPub(sub, obj, opts = {}) {
+  if (!R2.base) return; obj.f = R2.me; obj.n = NET.name || G.save.name; obj.id = obj.id || rid(6); R2.seen.add(obj.id);
+  const topic = R2.base + '/' + sub; let payload;
+  if (opts.dm) { const k = await dmKey(opts.dm, opts.pub); payload = 'D' + JSON.stringify({ to: opts.dm, from: R2.me, pub: R2.ecdh.pub, box: await seal(k || R2.key, obj), w: !k }); }
+  else payload = 'W' + await seal(R2.key, obj);
+  R2.bc && R2.bc.postMessage({ t: topic, d: payload });
+  if (R2.mq) R2.mq.publish(topic, payload, !!opts.retain);
+}
+const dmTo = (id, obj, extra = {}) => relayPub('u/' + id + '/dm', obj, Object.assign({ dm: id }, extra));
+async function relayRecv(topic, text) {
+  if (!R2.base || !topic.startsWith(R2.base + '/') || !text) return; const sub = topic.slice(R2.base.length + 1);
+  // local tabs see every topic: keep only what this player subscribes to
+  if (sub.startsWith('c/') && !R2.cells.has(sub.slice(2))) return;
+  if (sub.startsWith('u/') && !sub.startsWith('u/' + R2.me + '/')) return;
+  if (sub.startsWith('p/') && !(R2.party && sub === 'p/' + R2.party.pid)) return;
+  let o;
+  try {
+    if (text[0] === 'D') { const env = JSON.parse(text.slice(1)); if (env.to !== R2.me) return; const k = env.w ? R2.key : await dmKey(env.from, env.pub); if (!k) return; o = await unseal(k, env.box); if (o.f !== env.from) return; o._pub = env.pub; }
+    else o = await unseal(R2.key, text.slice(1));
+  } catch (e) { return; }
+  if (!o || typeof o.f !== 'string' || o.f === R2.me || R2.seen.has(o.id)) return; R2.seen.add(o.id); if (R2.seen.size > 4000) R2.seen = new Set([...R2.seen].slice(-2000));
+  if (sub.includes('/mail/')) return relayGift(topic, o);
+  relayHandle(o, sub);
+}
+/* presence & state */
+function relayPresence(hello) { const pr = netProfile(); const P = G.player; relayPub('all', { k: 'pres', hello: hello ? 1 : 0, look: pr.look, job: pr.job, lvl: pr.lvl, gear: pr.gear, ilvl: pr.ilvl, jobs: pr.jobs, pub: R2.ecdh.pub, zone: NET.zone || '', x: P ? P.pos.x : 0, z: P ? P.pos.z : 0, realm: G.realm, pid: R2.party && R2.party.pid }); R2.presT = 8; }
+const cellOf = (x, z) => Math.floor(x / 300) + '_' + Math.floor(z / 300);
+function relayCells(force) {
+  const P = G.player; if (!P) return; const cx = Math.floor(P.pos.x / 300), cz = Math.floor(P.pos.z / 300); const want = new Set(); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) want.add((cx + a) + '_' + (cz + b));
+  if (!force && [...want].every(c => R2.cells.has(c))) return;
+  for (const c of R2.cells) if (!want.has(c)) { R2.cells.delete(c); relayUnsub(R2.base + '/c/' + c); }
+  for (const c of want) if (!R2.cells.has(c)) { R2.cells.add(c); relaySub(R2.base + '/c/' + c); }
+}
+function relayHeartbeat() {
+  if (NET.mode !== 'relay') return; const now = Date.now();
+  if (Math.abs(angDiff(G.hour / 24 * 6.283, clockHour() / 24 * 6.283)) > .01) G.hour = clockHour();
+  R2.presT -= 1; if (R2.presT <= 0) relayPresence(false);
+  relayCells(false);
+  for (const [id, p] of R2.peers) if (now - p.last > 26000) { R2.peers.delete(id); netHandle({ t: 'pl', id }); UI.dirtyNet = true; relayFriendsPush(); }
+  for (const [pid, a] of R2.pubads) if (now - a.last > 30000) { R2.pubads.delete(pid); relayPubPush(); }
+  const pa = R2.party; if (pa) {
+    if (pa.leader === R2.me && now - (pa.sent || 0) > 8000) relayRoster();
+    if (pa.leader !== R2.me && now - (pa.heard || now) > 25000) { const next = pa.members.find(m => m.id !== pa.leader && (m.id === R2.me || R2.peers.has(m.id))); if (next && next.id === R2.me) { pa.members = pa.members.filter(m => m.id === R2.me || R2.peers.has(m.id)); pa.leader = R2.me; relayRoster(); UI.log('You are now the party leader.', 'sys'); } pa.heard = now; }
+    if (pa.pub && pa.leader === R2.me && now - (pa.adT || 0) > 8000) { pa.adT = now; relayPub('all', { k: 'pubad', pid: pa.pid, label: pa.label, size: pa.members.length, zone: NET.zone || '', lvl: G.player.lvl }); }
+  }
+}
+/* outgoing: translate server-protocol messages into relay messages */
+const _netSend = netSend; netSend = function (m) {
+  if (NET.mode !== 'relay') return _netSend(m);
+  try { relaySendMsg(m); } catch (e) { console.error('relay send', m.t, e); }
+};
+function relayFindId(name, id) { if (id && (R2.peers.has(id) || (G.save.netFriends || []).some(f => f.id === id))) return id; const n = String(name || '').toLowerCase().trim(); if (!n) return id || null; for (const [pid, p] of R2.peers) if (p.name.toLowerCase() === n) return pid; const f = (G.save.netFriends || []).find(f => f.name.toLowerCase() === n); return f ? f.id : null; }
+const sysMsg = text => netHandle({ t: 'sys', text });
+function relaySendMsg(m) {
+  const S = G.save, me = R2.me;
+  switch (m.t) {
+    case 'st': {
+      NET.zone = m.zone; const st = [me, +m.x.toFixed(2), +m.y.toFixed(2), +m.z.toFixed(2), +m.r.toFixed(2), m.a, m.m, m.hp | 0, m.mhp | 0, m.realm]; const sig = st.slice(1).join(',');
+      const now = performance.now(), moving = sig !== R2.lastSt, since = now - (R2.stAt || 0);
+      if (since < (moving ? 200 : 1000)) return; R2.stAt = now; R2.lastSt = sig; relayPub('c/' + cellOf(m.x, m.z), { k: 'st', s: st }); return;
+    }
+    case 'profile': relayPresence(false); return;
+    case 'chat': {
+      const echo = { t: 'chat', ch: m.ch, from: NET.name, fromId: me, text: m.text };
+      if (m.ch === 'say' || m.ch === 'shout') { relayPub('all', { k: 'chat', ch: m.ch, text: m.text, x: G.player.pos.x, z: G.player.pos.z, realm: G.realm }); netHandle(echo); }
+      else if (m.ch === 'party') { if (!R2.party) return sysMsg('You are not in a party. Open Social (O) to create one.'); relayPub('p/' + R2.party.pid, { k: 'pchat', text: m.text }); netHandle(echo); }
+      else if (m.ch === 'whisper') { const id = relayFindId(m.to, m.toId); if (!id || !R2.peers.has(id)) return sysMsg(`${m.to || 'That player'} is not online.`); echo.to = R2.peers.get(id).name; dmTo(id, { k: 'whisper', text: m.text }); netHandle(echo); }
+      return;
+    }
+    case 'emote': relayPub('all', { k: 'emote', e: m.e, target: m.target, x: G.player.pos.x, z: G.player.pos.z }); return;
+    case 'heal': if (R2.peers.has(m.to)) dmTo(m.to, { k: 'heal', amt: m.amt }); return;
+    case 'hit': {
+      const e = SPAWNED[m.e]; if (!e) return; relayContrib(m.e, me); relayPub('c/' + cellOf(e.spawn ? e.spawn.x : e.home.x, e.spawn ? e.spawn.z : e.home.z), { k: 'hit', e: m.e, d: m.d, mhp: m.mhp });
+      if (e.dead && !e.relayKilled) relayAnnounceKill(m.e); return;
+    }
+    case 'who': netHandle({ t: 'who', list: [{ id: me, name: NET.name, lvl: G.player.lvl, job: S.job, zone: NET.zone }, ...[...R2.peers.values()].map(p => ({ id: p.id, name: p.name, lvl: p.lvl, job: p.job, zone: p.zone }))] }); return;
+    case 'inspect': dmTo(m.id, { k: 'inspect' }); return;
+    case 'fr_req': {
+      const id = relayFindId(m.name, m.id); if (!id || !R2.peers.has(id)) return sysMsg(`${m.name || 'That player'} must be online in this world to receive a friend request.`);
+      if ((S.netFriends || []).some(f => f.id === id)) return sysMsg(`${R2.peers.get(id).name} is already your friend.`);
+      if ((S.netReqs || []).some(r => r.id === id)) return relaySendMsg({ t: 'fr_ans', id, ok: true });
+      (S.netOutReqs = S.netOutReqs || []).push(id); dmTo(id, { k: 'fr_req', pub: R2.ecdh.pub }); sysMsg(`Friend request sent to ${R2.peers.get(id).name}.`); return;
+    }
+    case 'fr_ans': {
+      const r = (S.netReqs || []).find(x => x.id === m.id); S.netReqs = (S.netReqs || []).filter(x => x.id !== m.id);
+      if (m.ok && r) { relayAddFriend(r.id, r.name, r.pub); dmTo(r.id, { k: 'fr_ok', pub: R2.ecdh.pub }, { pub: r.pub }); sysMsg(`You and ${r.name} are now friends.`); }
+      saveGame(true); relayFriendsPush(); return;
+    }
+    case 'fr_rm': { const f = (S.netFriends || []).find(x => x.id === m.id); S.netFriends = (S.netFriends || []).filter(x => x.id !== m.id); if (f) dmTo(m.id, { k: 'fr_rm' }, { pub: f.pub }); saveGame(true); relayFriendsPush(); return; }
+    case 'p_create': { if (R2.party) return sysMsg('You are already in a party.'); relayNewParty(!!m.pub, m.label); sysMsg(m.pub ? 'Public party created — others can join from Social → Party.' : 'Party created. Invite friends or nearby players.'); return; }
+    case 'p_inv': {
+      const id = relayFindId(m.name, m.id); if (!id || !R2.peers.has(id)) return sysMsg('That player is not online.');
+      if (!R2.party) relayNewParty(false); const pa = R2.party; if (pa.members.some(x => x.id === id)) return sysMsg(`${R2.peers.get(id).name} is already in your party.`);
+      if (R2.peers.get(id).pid) return sysMsg(`${R2.peers.get(id).name} is already in a party.`);
+      pa.invites = pa.invites || {}; pa.invites[id] = Date.now(); dmTo(id, { k: 'p_invite', pid: pa.pid, label: pa.label, leader: pa.leader }); sysMsg(`Party invitation sent to ${R2.peers.get(id).name}.`); return;
+    }
+    case 'p_ans': { const inv = R2.invites && R2.invites[m.pid]; if (!inv) return sysMsg('That invitation has expired.'); delete R2.invites[m.pid]; if (m.ok) relayJoinParty(m.pid, inv.label, inv.leader); else dmTo(inv.leader, { k: 'p_decline' }); return; }
+    case 'p_join': { const ad = R2.pubads.get(m.pid); if (!ad) return sysMsg('That party is no longer open.'); if (R2.party) relaySendMsg({ t: 'p_leave' }); relayJoinParty(m.pid, ad.label, ad.leader); return; }
+    case 'p_leave': { const pa = R2.party; if (!pa) return; relayPub('p/' + pa.pid, { k: 'leave' }); relayUnsub(R2.base + '/p/' + pa.pid); R2.party = null; netHandle({ t: 'party', party: null }); relayPresence(false); return; }
+    case 'p_kick': { const pa = R2.party; if (!pa || pa.leader !== me) return; pa.members = pa.members.filter(x => x.id !== m.id); relayPub('p/' + pa.pid, { k: 'kick', who: m.id }); relayRoster(); return; }
+    case 'p_lead': { const pa = R2.party; if (!pa || pa.leader !== me) return; pa.leader = m.id; relayRoster(); return; }
+    case 'p_pub': { const pa = R2.party; if (!pa || pa.leader !== me) return; pa.pub = !!m.pub; if (m.label) pa.label = m.label; relayRoster(); return; }
+    case 'p_summon': { const pa = R2.party; if (!pa) return; relayPub('p/' + pa.pid, { k: 'summon', x: G.player.pos.x, z: G.player.pos.z, zone: NET.zone }); return; }
+    case 'send': {
+      const id = relayFindId(m.to, m.toId); if (!id) { netHandle({ t: 'send_fail', item: m.item, gold: m.gold }); return sysMsg(`No friend or player named "${m.to}" was found — your items were returned.`); }
+      const gid = rid(8); const fr = (S.netFriends || []).find(f => f.id === id);
+      relayPub('u/' + id + '/mail/' + gid, { k: 'gift', item: m.item, gold: m.gold | 0, gid }, { dm: id, pub: fr && fr.pub, retain: true });
+      sysMsg(`Sent to ${(R2.peers.get(id) || fr || { name: m.to }).name}${R2.peers.has(id) ? '' : ' (they will receive it next time they play in this world)'}.`); return;
+    }
+  }
+}
+/* incoming */
+function relayHandle(o, sub) {
+  const P = G.player, me = R2.me; const p = R2.peers.get(o.f);
+  switch (o.k) {
+    case 'pres': {
+      const prof = { id: o.f, name: String(o.n || 'Adventurer').slice(0, 24), look: o.look, job: o.job, lvl: o.lvl | 0 };
+      const isNew = !p; R2.peers.set(o.f, Object.assign(p || {}, prof, { pub: o.pub, gear: o.gear, ilvl: o.ilvl, jobs: o.jobs, zone: o.zone, pid: o.pid || null, last: Date.now(), x: o.x, z: o.z, realm: o.realm }));
+      netHandle({ t: 'pj', p: prof, joined: isNew && o.hello ? 1 : 0 });
+      if (isNew) { const r = NET.players.get(o.f); if (r) { r.tx = o.x; r.tz = o.z; r.ty = ground(o.x || 0, o.z || 0); r.realm = o.realm || 'world'; } if (o.hello) relayPresence(false); relayFriendsPush(); }
+      const f = (G.save.netFriends || []).find(x => x.id === o.f); if (f && (f.name !== prof.name || !f.pub)) { f.name = prof.name; f.pub = o.pub; }
+      UI.dirtyNet = true; return;
+    }
+    case 'bye': if (p) { R2.peers.delete(o.f); netHandle({ t: 'pl', id: o.f }); relayFriendsPush(); } return;
+    case 'st': if (!p) return; p.last = Date.now(); p.x = o.s[1]; p.z = o.s[3]; p.realm = o.s[9]; o.s[0] = o.f; netHandle({ t: 'snap', list: [o.s], hour: clockHour() }); return;
+    case 'chat': if (o.ch === 'shout' || (o.realm === G.realm && Math.hypot(o.x - P.pos.x, o.z - P.pos.z) < 60)) netHandle({ t: 'chat', ch: o.ch === 'shout' ? 'shout' : 'say', from: o.n, fromId: o.f, text: String(o.text).slice(0, 200) }); return;
+    case 'emote': if (Math.hypot(o.x - P.pos.x, o.z - P.pos.z) < 40) netHandle({ t: 'emote', id: o.f, name: o.n, e: o.e, target: o.target }); return;
+    case 'hit': {
+      const e = SPAWNED[o.e]; if (!e) return; relayContrib(o.e, o.f);
+      if (!e.dead && Math.abs((o.mhp | 0) - e.mhp) <= 1) { netHandle({ t: 'ehp', e: o.e, hp: Math.max(0, e.hp - Math.max(0, +o.d || 0)), mhp: e.mhp, by: o.f });
+        if (e.hp <= 0 || e.hp - (+o.d || 0) <= 0) { e.hp = 0; clearTimeout(e.relayKT); e.relayKT = setTimeout(() => { if (!e.relayKilled) relayAnnounceKill(o.e); }, 1500); } }
+      return;
+    }
+    case 'kill': relayApplyKill(o.e, o.seed, o.delay, o.at); return;
+    case 'heal': netHandle({ t: 'healed', from: o.n, amt: o.amt | 0 }); return;
+    case 'whisper': NET.lastWhisper = o.n; netHandle({ t: 'chat', ch: 'whisper', from: o.n, fromId: o.f, to: NET.name, text: String(o.text).slice(0, 200) }); return;
+    case 'inspect': { const pr = netProfile(); dmTo(o.f, { k: 'inspectR', look: pr.look, job: pr.job, lvl: pr.lvl, gear: pr.gear, ilvl: pr.ilvl, jobs: pr.jobs }); return; }
+    case 'inspectR': netHandle({ t: 'inspectR', id: o.f, name: o.n, look: o.look, job: o.job, lvl: o.lvl, gear: o.gear, ilvl: o.ilvl, jobs: o.jobs }); return;
+    case 'fr_req': { const S = G.save; if ((S.netFriends || []).some(f => f.id === o.f)) { dmTo(o.f, { k: 'fr_ok', pub: R2.ecdh.pub }); return; } if ((S.netOutReqs || []).includes(o.f)) { relayAddFriend(o.f, o.n, o.pub || o._pub); dmTo(o.f, { k: 'fr_ok', pub: R2.ecdh.pub }); sysMsg(`You and ${o.n} are now friends.`); relayFriendsPush(); return; }
+      S.netReqs = (S.netReqs || []).filter(r => r.id !== o.f); S.netReqs.push({ id: o.f, name: o.n, pub: o.pub || o._pub }); saveGame(true); relayFriendsPush(); netHandle({ t: 'fr_in', from: { id: o.f, name: o.n } }); return; }
+    case 'fr_ok': { const S = G.save; S.netOutReqs = (S.netOutReqs || []).filter(x => x !== o.f); if (!(S.netFriends || []).some(f => f.id === o.f)) { relayAddFriend(o.f, o.n, o.pub || o._pub); sysMsg(`${o.n} accepted your friend request.`); } relayFriendsPush(); return; }
+    case 'fr_rm': G.save.netFriends = (G.save.netFriends || []).filter(f => f.id !== o.f); saveGame(true); relayFriendsPush(); return;
+    case 'p_invite': (R2.invites = R2.invites || {})[o.pid] = { label: o.label, leader: o.f }; netHandle({ t: 'p_invite', pid: o.pid, from: o.n, label: o.label }); return;
+    case 'p_decline': sysMsg(`${o.n} declined the party invitation.`); return;
+    case 'pubad': R2.pubads.set(o.pid, { pid: o.pid, label: String(o.label).slice(0, 60), leader: o.f, leaderName: o.n, size: o.size | 0, zone: o.zone, lvl: o.lvl, last: Date.now() }); relayPubPush(); return;
+    // party topic
+    case 'join': { const pa = R2.party; if (!pa || pa.leader !== me) return; if (!pa.members.some(x => x.id === o.f)) { if (pa.members.length >= 8) return dmTo(o.f, { k: 'pfull' }); pa.members.push({ id: o.f, name: o.n }); relayPub('p/' + pa.pid, { k: 'pchat', sys: 1, text: `${o.n} joined the party.` }); netHandle({ t: 'sys', text: `${o.n} joined the party.` }); } relayRoster(); return; }
+    case 'pfull': sysMsg('That party is full (8 players).'); relaySendMsg({ t: 'p_leave' }); return;
+    case 'leave': { const pa = R2.party; if (!pa) return; pa.members = pa.members.filter(x => x.id !== o.f); sysMsg(`${o.n} left the party.`); if (pa.leader === o.f) pa.leader = (pa.members[0] || {}).id; if (pa.leader === me) relayRoster(); else relayPartyPush(); return; }
+    case 'kick': if (o.who === me && R2.party && o.f === R2.party.leader) { sysMsg('You were removed from the party.'); relayUnsub(R2.base + '/p/' + R2.party.pid); R2.party = null; netHandle({ t: 'party', party: null }); } return;
+    case 'roster': { const pa = R2.party; if (!pa) return; if (!o.members.some(x => x.id === me)) { if (Date.now() - (pa.joinedAt || 0) > 6000) { R2.party = null; netHandle({ t: 'party', party: null }); relayUnsub(R2.base + '/p/' + o.pid); } return; } Object.assign(pa, { leader: o.leader, members: o.members, pub: o.pub, label: o.label, heard: Date.now() }); relayPartyPush(); return; }
+    case 'pchat': if (o.sys) return sysMsg(o.text); netHandle({ t: 'chat', ch: 'party', from: o.n, fromId: o.f, text: String(o.text).slice(0, 200) }); return;
+    case 'summon': netHandle({ t: 'p_summon', from: o.n, x: o.x, z: o.z, zone: o.zone }); return;
+  }
+}
+async function relayGift(topic, o) {
+  const S = G.save; S.netGifts = S.netGifts || []; if (R2.mq) R2.mq.publish(topic, '', true); // clear the stored copy
+  if (o.k !== 'gift' || S.netGifts.includes(o.gid)) return; S.netGifts.push(o.gid); if (S.netGifts.length > 500) S.netGifts = S.netGifts.slice(-300);
+  netHandle({ t: 'mail', mail: [{ from: o.n, fromId: o.f, item: o.item && ITEMS[o.item.id] ? { id: o.item.id, n: Math.max(1, Math.min(999, o.item.n | 0)), hq: !!o.item.hq } : null, gold: Math.max(0, Math.min(1e7, o.gold | 0)), at: Date.now() }] });
+}
+/* friends */
+function relayAddFriend(id, name, pub) { const S = G.save; S.netFriends = (S.netFriends || []).filter(f => f.id !== id); S.netFriends.push({ id, name, pub }); S.netReqs = (S.netReqs || []).filter(r => r.id !== id); saveGame(true); }
+function relayFriendList() { return (G.save.netFriends || []).map(f => { const p = R2.peers.get(f.id); return { id: f.id, name: p ? p.name : f.name, online: !!p, lvl: p ? p.lvl : null, job: p ? p.job : null, zone: p ? p.zone : null }; }); }
+function relayFriendsPush() { netHandle({ t: 'friends', list: relayFriendList(), reqs: G.save.netReqs || [] }); }
+/* parties */
+function relayNewParty(pub, label) { const pa = R2.party = { pid: rid(5), leader: R2.me, members: [{ id: R2.me, name: NET.name }], pub, label: (label || '').trim() || `${NET.name}'s party`, joinedAt: Date.now() }; relaySub(R2.base + '/p/' + pa.pid); relayRoster(); relayPresence(false); }
+function relayJoinParty(pid, label, leader) { R2.party = { pid, leader, members: [{ id: leader, name: (R2.peers.get(leader) || {}).name || 'Leader' }, { id: R2.me, name: NET.name }], label, pub: false, joinedAt: Date.now(), heard: Date.now() }; relaySub(R2.base + '/p/' + pid); setTimeout(() => relayPub('p/' + pid, { k: 'join' }), 300); relayPartyPush(); relayPresence(false); }
+function relayRoster() { const pa = R2.party; if (!pa) return; pa.sent = Date.now(); relayPub('p/' + pa.pid, { k: 'roster', pid: pa.pid, leader: pa.leader, members: pa.members, pub: pa.pub, label: pa.label }); relayPartyPush(); }
+function relayPartyPush() {
+  const pa = R2.party; if (!pa) return netHandle({ t: 'party', party: null });
+  netHandle({ t: 'party', party: { pid: pa.pid, leader: pa.leader, pub: pa.pub, label: pa.label, members: pa.members.map(m => { const p = m.id === R2.me ? null : R2.peers.get(m.id); const self = m.id === R2.me; return { id: m.id, name: self ? NET.name : p ? p.name : m.name, online: self || !!p, job: self ? G.save.job : p && p.job, lvl: self ? G.player.lvl : p && p.lvl, zone: self ? NET.zone : p && p.zone }; }) } });
+}
+function relayPubPush() { netHandle({ t: 'pubparties', list: [...R2.pubads.values()].map(a => ({ pid: a.pid, label: a.label, leader: a.leaderName, size: a.size, lvl: a.lvl, zone: a.zone })) }); }
+/* shared monsters without a server: everyone applies everyone's hits; the first client to see a death announces it with a respawn seed */
+function relayContrib(k, id) { let s = R2.enemyHits.get(k); if (!s) R2.enemyHits.set(k, s = new Set()); s.add(id); }
+function relayAnnounceKill(k) { const seed = (Math.random() * 2 ** 31) | 0, delay = 25000 + Math.random() * 10000, at = Date.now(); const e = SPAWNED[k]; relayPub('c/' + cellOf(e.spawn ? e.spawn.x : e.home.x, e.spawn ? e.spawn.z : e.home.z), { k: 'kill', e: k, seed, delay, at }); relayApplyKill(k, seed, delay, at); }
+function relayApplyKill(k, seed, delay, at) {
+  const e = SPAWNED[k]; if (!e || e.relayKilled) return; e.relayKilled = 1; clearTimeout(e.relayKT);
+  const contrib = R2.enemyHits.get(k) || new Set(); R2.enemyHits.delete(k);
+  let credit = contrib.has(R2.me);
+  if (!credit && R2.party) for (const m of R2.party.members) { if (!contrib.has(m.id)) continue; const p = R2.peers.get(m.id); if (p && p.realm === 'world' && Math.hypot(p.x - G.player.pos.x, p.z - G.player.pos.z) < 70) credit = true; }
+  netHandle({ t: 'edead', e: k, credit: credit ? [R2.me] : [] });
+  const wait = Math.max(3000, (at || Date.now()) + delay - Date.now()); setTimeout(() => { e.relayKilled = 0; netHandle({ t: 'eres', e: k, seed }); }, wait);
+}
+/* ---------------- lifecycle & UI ---------------- */
+const _netDisc = netDisconnect; netDisconnect = function (keep) { if (NET.mode === 'relay') { relayStop(); NET.mode = null; } return _netDisc(keep); };
+addEventListener('beforeunload', () => { if (NET.mode === 'relay') relayStop(); });
+const _rsoc = UI.renderSocial; UI.renderSocial = function () {
+  _rsoc.call(UI); const W = UI.wins.social; if (!W) return;
+  if (UI.socialTab === 'server') {
+    const p = netPrefs(); const st = NET.mode === 'relay' ? (NET.status === 'online' ? `Online — ${esc(R2.worldLabel || '')} via ${esc((R2.broker || '').replace(/^wss:\/\/|\/mqtt$/g, ''))}` : NET.status === 'local' ? `${esc(R2.worldLabel || '')} — this device only (relay unreachable, retrying)` : 'Connecting…') : NET.mode === 'server' && NET.on ? `Online — dedicated server ${esc(NET.url || '')}` : 'Offline';
+    const opt = (v, t, d) => `<label class="li" style="cursor:pointer;justify-content:flex-start;gap:8px"><input type="radio" name="nm" value="${v}"${p.mode === v ? ' checked' : ''}><span><b>${t}</b><br><span class="minor">${d}</span></span></label>`;
+    W.body.innerHTML = W.body.querySelector('.tabs').outerHTML + `<p>Status: <b style="color:${NET.on ? '#6dff8e' : '#ffb07a'}">${st}</b></p><div class="list">
+      ${opt('auto', 'Shared online world (recommended)', 'Everyone playing Aetherfall shares one world through free public relays — nothing to host or install. Uses a dedicated server automatically if this page came from one.')}
+      ${opt('lan', 'My local network', 'Only players on the same network (same internet connection) — great for home or school.')}
+      ${opt('private', 'Private world', 'Only players who enter the same world name and password.')}
+      ${opt('server', 'Dedicated server', 'Connect to someone\'s server.js (LAN or online).')}
+      ${opt('off', 'Offline', 'Single-player only.')}</div>
+      <div id="nmPriv" style="display:${p.mode === 'private' ? 'flex' : 'none'};gap:6px;margin-top:6px"><input id="nmName" placeholder="World name" value="${esc(p.name)}" style="flex:1;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px"><input id="nmPass" type="password" placeholder="Password" value="${esc(p.pass)}" style="flex:1;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px"></div>
+      <div id="nmSrv" style="display:${p.mode === 'server' ? 'flex' : 'none'};margin-top:6px"><input id="nmUrl" placeholder="192.168.1.20:8080 or wss://my-world.example.com" value="${esc(p.url)}" style="flex:1;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px"></div>
+      <div style="display:flex;gap:6px;margin-top:10px"><button class="btn gold" id="nmGo">Apply &amp; connect</button></div>
+      <p class="minor" style="line-height:1.5">Messages are encrypted; whispers, invitations and gifts are end-to-end encrypted between players. Public relays are free community services — if one is down the game tries the next. Advanced: <a href="#" id="nmAdv" style="color:#c9a95f">use a custom MQTT relay</a>.</p>`;
+    W.body.querySelectorAll('[data-tab]').forEach(e => e.onclick = () => { UI.socialTab = e.dataset.tab; UI.renderSocial(); });
+    W.body.querySelectorAll('input[name=nm]').forEach(r => r.onchange = () => { $('#nmPriv').style.display = r.value === 'private' && r.checked ? 'flex' : $('#nmPriv').style.display; $('#nmSrv').style.display = r.value === 'server' && r.checked ? 'flex' : 'none'; if (r.checked && r.value !== 'private') $('#nmPriv').style.display = 'none'; });
+    $('#nmGo').onclick = () => { const mode = (W.body.querySelector('input[name=nm]:checked') || {}).value || 'auto'; const np = Object.assign(netPrefs(), { mode, name: $('#nmName').value.trim(), pass: $('#nmPass').value, url: $('#nmUrl').value.trim() });
+      if (mode === 'private' && !np.name) return UI.err('Enter a world name.'); if (mode === 'server' && !np.url) return UI.err('Enter the server address.');
+      setNetPrefs(np); netDisconnect(); setTimeout(() => { netStart(); setTimeout(() => UI.renderSocial(), 900); }, 300); };
+    $('#nmAdv').onclick = e => { e.preventDefault(); const cur = netPrefs().broker; UI.popup('Custom relay', `<input id="nmBroker" placeholder="wss://host:port/mqtt (empty = public relays)" value="${esc(cur)}" style="width:100%;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px">`, [['Save', () => { setNetPrefs(Object.assign(netPrefs(), { broker: ($('#nmBroker') || {}).value ? $('#nmBroker').value.trim() : '' })); }], ['Cancel', null]]); };
+  }
+};
 
 </script>
 </body>

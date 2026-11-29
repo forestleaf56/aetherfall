@@ -1,6 +1,6 @@
 # Aetherfall · Rise of the Hollow Tide
 
-An original open-world fantasy MMORPG-style game in a single file: open `index.html` in any modern browser for single-player (works offline; Three.js is embedded), or run `server.js` to share one world with other players on your LAN or online (see Multiplayer below).
+An original open-world fantasy MMORPG-style game in a single file: open `index.html` in any modern browser for single-player (works offline; Three.js is embedded), and it's automatically online in one shared world, with no server to host (see Multiplayer below).
 
 - **World:** one seamless continent with three zones (The Thornwood, Saltmere Coast, The Ember Wastes), three cities, roads, waystones for fast travel, a day/night cycle and a Skyhorn mount.
 - **Characters:** character creator with 5 ancestries, 2 body types, height, skin, 6 hairstyles, hair and eye colors.
@@ -19,35 +19,38 @@ An original open-world fantasy MMORPG-style game in a single file: open `index.h
 
 To play in the browser without downloading, enable GitHub Pages for this repository (Settings → Pages → deploy from the `main` branch, root folder).
 
-## Multiplayer: one shared world (LAN or online)
+## Multiplayer: one shared world, nothing to host
 
-`index.html` still runs on its own for single-player. To play together, run the included world server. It's a single file, `server.js`, with no dependencies; it needs [Node.js](https://nodejs.org) 18 or newer. The server hosts the game page and everyone who connects shares one world:
+Open `index.html` from anywhere (a downloaded file, GitHub Pages, any web host) and you're online. There's no server to run and nothing to install. Every copy of the game connects to free public MQTT relays over secure WebSockets (EMQX, HiveMQ and Mosquitto, with automatic failover), the same approach Breeze chat in Cirrus uses. Tabs on the same device also talk to each other directly.
 
-- **Shared world:** players see each other move, fight, emote and ride. The day/night clock is shared, and so are world monsters: their health, deaths, respawns and kill credit (party members nearby share credit for quests and XP).
-- **Friends:** send requests by name or from a player's menu, accept or decline, see who's online and where, and chat privately (`/w Name message`, `/r` to reply).
-- **Parties (up to 8):** invite from a player's menu or from Friends/Players, create a **public party** with a title that anyone can join from Social → Party, use party chat (`/p`), see party frames and green map dots, and use "Gather party to me" for free travel. Leaders can pass leadership or remove members.
-- **Gifts:** send items and gold from the inventory (**Send…**) or the Social window. Friends who are offline receive them the next time they log in.
-- **Also:** inspect other players' gear, `/say` (nearby) and `/shout` (everyone), `/who`, `/invite Name`, `/friend Name`, `/leave`.
-- **Social window:** press **O**, use the **Soc** button, Menu → Social on touch, or Start → Social on a controller.
+Choose a world in **Social (O) → Connection**:
 
-### Play on your local network (LAN)
+| World | Who you play with |
+|---|---|
+| **Shared online world** (default) | Everyone playing Aetherfall, anywhere. |
+| **My local network** | Only people on the same network: home, school or a LAN party. Detected through your public IP, like Breeze's "This network". |
+| **Private world** | Only people who enter the same world name and password. |
+| **Dedicated server** | Someone's `server.js` (optional, see below). |
+| **Offline** | Single-player. |
 
-1. On one computer, in this folder, run `node server.js` (or `npm start`).
-2. It prints addresses such as `http://192.168.1.20:8080`. Everyone on the same network, including phones and tablets, opens that address in a browser and connects automatically.
+What's shared:
 
-The port can be changed with `PORT=9000 node server.js`. Friends, pending requests and undelivered gifts are saved to `world-data.json` next to the server.
+- **The world:** players see each other move, fight, emote and ride. The day/night clock is the same for everyone. World monsters share their health, deaths and respawns; kill credit goes to everyone who hit the monster, plus party members within range.
+- **Friends:** send requests by name or from a player's menu, then accept or decline. The list shows who's online and where. Private chat with `/w Name message`, and `/r` to reply. Friends are saved with your character.
+- **Parties (up to 8):** invite players, or create a **public party** with a title that anyone can join from Social → Party. Party chat with `/p`. Members show in party frames and as green map dots. "Gather party to me" lets members travel to you, and leaders can hand over leadership or remove members. If the leader drops out, the next member takes over.
+- **Gifts:** send items and gold with **Send…** in the inventory or from Social. Gifts to offline friends wait on the relay until they next play in that world.
+- **Also:** inspect other players' gear, `/say` (nearby), `/shout`, `/who`, `/invite Name`, `/friend Name`, `/leave`.
 
-### Play online
+**Privacy:** all traffic is encrypted (AES-GCM) with a key derived from the world. Whispers, invitations and gifts are end-to-end encrypted between players (ECDH). Advanced users can point the game at their own MQTT relay from the Connection tab.
 
-Host `server.js` and `index.html` together anywhere that runs Node and allows WebSockets. Then everyone opens the server's address:
+### Optional: a dedicated server (`server.js`)
 
-- **Render:** this repo includes `render.yaml`. In Render, choose **New → Blueprint** and select this repository. On the free plan the server sleeps when idle, and its disk is wiped on restart, which resets friend lists and stored gifts. Add a persistent disk and set `DATA_FILE=/data/world-data.json` to keep them.
-- **Any VPS or home server:** run `node server.js` behind your web server (proxy WebSocket upgrades), or forward the port on your router. Use HTTPS (`wss://`) when serving over the internet.
-- **From GitHub Pages or a downloaded copy:** open Social → Connection and enter the server address, for example `wss://your-world.onrender.com`. Pages served over HTTPS can only connect to `wss://` servers.
+If you'd rather not use the public relays, run `node server.js` (Node 18+, no dependencies). It hosts the game page and one persistent world. Everyone opens the address it prints, for example `http://192.168.1.20:8080` on a LAN; the game detects the server and connects to it automatically. It can also be deployed online; `render.yaml` sets up Render with New → Blueprint. Friends and pending gifts are stored in `world-data.json`.
 
 ### Limits
 
-- **Dungeons and the trial** are still played with AI party members; real party members don't enter the same instance yet.
+- **Dungeons and the trial** are still played with AI party members. Real party members don't share an instance yet.
 - **Rifts** are per-player.
-- **Monster movement** runs on each player's machine. Health, deaths and respawns are shared, but a monster may stand in slightly different places on different screens.
-- **Cheating:** the server trusts the game client (no anti-cheat), so host worlds for people you trust.
+- **Monster movement** runs on each player's device. Health, deaths and respawns are shared, but a monster may stand in slightly different places on different screens.
+- **Without internet**, only tabs on the same device can see each other. Different devices need either internet access (for the relays) or `server.js` on the LAN.
+- **Cheating:** the game trusts each player's copy, so there's no anti-cheat. Play in a private world with people you trust if that matters.
