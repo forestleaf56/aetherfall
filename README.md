@@ -21,7 +21,7 @@ To play in the browser without downloading, enable GitHub Pages for this reposit
 
 ## Multiplayer: one shared world, nothing to host
 
-Open `index.html` from anywhere (a downloaded file, GitHub Pages, any web host) and you're online. There's no server to run and nothing to install. Every copy of the game connects to free public MQTT relays over secure WebSockets (EMQX, HiveMQ and Mosquitto, with automatic failover), the same approach Breeze chat in Cirrus uses. Tabs on the same device also talk to each other directly.
+Open `index.html` from anywhere (a downloaded file, GitHub Pages, any web host) and you're online. There's no server to run and nothing to install. Every copy of the game connects to free public MQTT relays over secure WebSockets (EMQX, HiveMQ and Mosquitto, with automatic failover), the same approach Breeze chat in Cirrus uses.
 
 Choose a world in **Social (O) → Connection**:
 
@@ -52,5 +52,5 @@ If you'd rather not use the public relays, run `node server.js` (Node 18+, no de
 - **Dungeons and the trial** are still played with AI party members. Real party members don't share an instance yet.
 - **Rifts** are per-player.
 - **Monster movement** runs on each player's device. Health, deaths and respawns are shared, but a monster may stand in slightly different places on different screens.
-- **Without internet**, only tabs on the same device can see each other. Different devices need either internet access (for the relays) or `server.js` on the LAN.
+- **Without internet** there's no multiplayer through the relays. A LAN with no internet access needs `server.js` running on one computer.
 - **Cheating:** the game trusts each player's copy, so there's no anti-cheat. Play in a private world with people you trust if that matters.

@@ -12405,7 +12405,7 @@ const mqVar = n => { const o = []; do { let d = n % 128; n = Math.floor(n / 128)
 const mqPkt = (h, body) => { const head = [h, ...mqVar(body.length)]; const u = new Uint8Array(head.length + body.length); u.set(head); u.set(body, head.length); return u; };
 class MiniMqtt {
   constructor(url, cid) { this.url = url; this.cid = cid; this.subs = new Set(); this.pid = 1; this.buf = new Uint8Array(0); this.ok = false; this.onmessage = null; this.onstate = null; }
-  connect(timeout = 7000) {
+  connect(timeout = 10000) {
     return new Promise((res, rej) => {
       let ws; try { ws = new WebSocket(this.url, ['mqtt']); } catch (e) { return rej(e); }
       this.ws = ws; ws.binaryType = 'arraybuffer'; const t = setTimeout(() => { try { ws.close(); } catch (e) { } rej(new Error('timeout')); }, timeout);
@@ -12492,7 +12492,7 @@ async function relayConnect(attempt) {
     } catch (e) { m.close(); }
   }
   NET.status = 'local'; UI.dirtyNet = true; if (attempt === 0) UI.log('Could not reach the public relays — playing with other tabs on this device only. Retrying in the background.', 'err');
-  R2.retry = setTimeout(() => relayConnect(attempt + 1), Math.min(60000, 5000 * (attempt + 1)));
+  R2.retry = setTimeout(() => relayConnect(attempt + 1), Math.min(30000, 2000 * (attempt + 1)));
 }
 function relayStop() {
   clearInterval(R2.timer); clearTimeout(R2.retry);
