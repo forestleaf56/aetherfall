@@ -1,6 +1,6 @@
 # Aetherfall · Rise of the Hollow Tide
 
-An original open-world fantasy MMORPG-style game in a single file: open `index.html` in any modern desktop browser (works offline; Three.js is embedded).
+An original open-world fantasy MMORPG-style game in a single file: open `index.html` in any modern browser for single-player (works offline; Three.js is embedded), or run `server.js` to share one world with other players on your LAN or online (see Multiplayer below).
 
 - **World:** one seamless continent with three zones (The Thornwood, Saltmere Coast, The Ember Wastes), three cities, roads, waystones for fast travel, a day/night cycle and a Skyhorn mount.
 - **Characters:** character creator with 5 ancestries, 2 body types, height, skin, 6 hairstyles, hair and eye colors.
@@ -18,3 +18,36 @@ An original open-world fantasy MMORPG-style game in a single file: open `index.h
 - **Credits:** KayKit Character Pack: Adventurers and Skeletons, Medieval Hexagon Pack and Dungeon Remastered by Kay Lousberg (CC0). Fox model by PixelMannen (CC0), rigged and animated by tomkranis (CC-BY 4.0), from the Khronos glTF sample assets. Three.js and meshoptimizer (MIT).
 
 To play in the browser without downloading, enable GitHub Pages for this repository (Settings → Pages → deploy from the `main` branch, root folder).
+
+## Multiplayer: one shared world (LAN or online)
+
+`index.html` still runs on its own for single-player. To play together, run the included world server. It's a single file, `server.js`, with no dependencies; it needs [Node.js](https://nodejs.org) 18 or newer. The server hosts the game page and everyone who connects shares one world:
+
+- **Shared world:** players see each other move, fight, emote and ride. The day/night clock is shared, and so are world monsters: their health, deaths, respawns and kill credit (party members nearby share credit for quests and XP).
+- **Friends:** send requests by name or from a player's menu, accept or decline, see who's online and where, and chat privately (`/w Name message`, `/r` to reply).
+- **Parties (up to 8):** invite from a player's menu or from Friends/Players, create a **public party** with a title that anyone can join from Social → Party, use party chat (`/p`), see party frames and green map dots, and use "Gather party to me" for free travel. Leaders can pass leadership or remove members.
+- **Gifts:** send items and gold from the inventory (**Send…**) or the Social window. Friends who are offline receive them the next time they log in.
+- **Also:** inspect other players' gear, `/say` (nearby) and `/shout` (everyone), `/who`, `/invite Name`, `/friend Name`, `/leave`.
+- **Social window:** press **O**, use the **Soc** button, Menu → Social on touch, or Start → Social on a controller.
+
+### Play on your local network (LAN)
+
+1. On one computer, in this folder, run `node server.js` (or `npm start`).
+2. It prints addresses such as `http://192.168.1.20:8080`. Everyone on the same network, including phones and tablets, opens that address in a browser and connects automatically.
+
+The port can be changed with `PORT=9000 node server.js`. Friends, pending requests and undelivered gifts are saved to `world-data.json` next to the server.
+
+### Play online
+
+Host `server.js` and `index.html` together anywhere that runs Node and allows WebSockets. Then everyone opens the server's address:
+
+- **Render:** this repo includes `render.yaml`. In Render, choose **New → Blueprint** and select this repository. On the free plan the server sleeps when idle, and its disk is wiped on restart, which resets friend lists and stored gifts. Add a persistent disk and set `DATA_FILE=/data/world-data.json` to keep them.
+- **Any VPS or home server:** run `node server.js` behind your web server (proxy WebSocket upgrades), or forward the port on your router. Use HTTPS (`wss://`) when serving over the internet.
+- **From GitHub Pages or a downloaded copy:** open Social → Connection and enter the server address, for example `wss://your-world.onrender.com`. Pages served over HTTPS can only connect to `wss://` servers.
+
+### Limits
+
+- **Dungeons and the trial** are still played with AI party members; real party members don't enter the same instance yet.
+- **Rifts** are per-player.
+- **Monster movement** runs on each player's machine. Health, deaths and respawns are shared, but a monster may stand in slightly different places on different screens.
+- **Cheating:** the server trusts the game client (no anti-cheat), so host worlds for people you trust.

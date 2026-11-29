@@ -1,0 +1,9 @@
+# One-click deploy on Render (render.com): New → Blueprint → pick this repository.
+services:
+  - type: web
+    name: aetherfall-world
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /health

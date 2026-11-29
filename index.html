@@ -102,6 +102,7 @@ h1,h2,h3,.cinzel{font-family:'Cinzel',Georgia,serif;letter-spacing:.04em}
 #chatTabs{display:flex;gap:4px;font-size:12px;margin-bottom:3px}
 #chatTabs span{padding:1px 8px;border-radius:3px;cursor:pointer;color:var(--dim)}#chatTabs span.sel{background:#ffffff1c;color:#fff}
 #chatLog{flex:1;overflow-y:auto;font-size:13px;line-height:1.3;padding:2px 4px;user-select:text}
+#chatLog .c-whisper{color:#ff9cf0}.plate.real{color:#ffffff}.plate.real .tt{color:#cfe8ff!important}#menuBar .mb.alert{box-shadow:0 0 10px #ffd35e;border-color:#ffd35e}
 #chatLog .c-sys{color:#e0d6a6}#chatLog .c-say{color:#fff}#chatLog .c-shout{color:#ffb27a}#chatLog .c-party{color:#7fd2ff}
 #chatLog .c-cmb{color:#b9b3a3}#chatLog .c-loot{color:#c3ff9e}#chatLog .c-emote{color:#9fe6c8}#chatLog .c-err{color:#ff8a7a}#chatLog .c-npc{color:#ffe7a0}
 #chatInput{background:#0009;border:1px solid #555;color:#fff;padding:4px 6px;font-size:13px;margin-top:3px;font-family:inherit}
@@ -9585,8 +9586,9 @@ function kill(e, src) {
   if (e === G.player) { onPlayerDeath(); return; }
   if (e.kind === 'enemy') {
     for (const t of TELE) if (t.src === e) t.cancel = 1, t.t = 1e9;
-    if (e.tagged.has(G.player.id) || (G.inst && G.inst.active)) onEnemyKilled(e);
-    e.respawnT = e.respawn ? 25 + Math.random() * 10 : null;
+    const shared = typeof NET !== 'undefined' && NET.on && e.netIdx != null; // shared world monster: the server grants kill credit
+    if (!shared && (e.tagged.has(G.player.id) || (G.inst && G.inst.active))) onEnemyKilled(e);
+    e.respawnT = e.respawn && !shared ? 25 + Math.random() * 10 : null;
     Sound.sfx.hit();
   } else { e.enmClear = 1; for (const o of G.ents) if (o.kind === 'enemy') o.enm.delete(e); UI.log(`${e.name} has been defeated.`, 'sys'); }
 }
@@ -9733,7 +9735,7 @@ function updateEnemy(e, dt) {
   if (!e.engaged) {
     // wander / aggro check
     if (d.aggro) {
-      for (const o of G.ents) { if (o.team !== 'friend' || o.dead || o.realm !== e.realm || o.kind === 'npc') continue; if (o === G.player && G.player.mounted) continue; const r = G.inst ? (d.boss ? 0 : 13) : (e.lvl - o.lvl > -5 ? 10 : 0); if (r && e.dist(o) < r) { engage(e, o); break; } }
+      for (const o of G.ents) { if (o.team !== 'friend' || o.dead || o.realm !== e.realm || o.kind === 'npc' || o.kind === 'remote') continue; if (o === G.player && G.player.mounted) continue; const r = G.inst ? (d.boss ? 0 : 13) : (e.lvl - o.lvl > -5 ? 10 : 0); if (r && e.dist(o) < r) { engage(e, o); break; } }
     }
     if (!e.engaged) {
       e.wT = (e.wT || rand(2, 6)) - dt;
@@ -9990,14 +9992,15 @@ function spawnEnemies() {
     const def = MONSTERS[sp.mob];
     for (let i = 0; i < sp.n; i++) {
       let x, z, tries = 0; do { const a = rng() * 6.28, r = Math.sqrt(rng()) * sp.r; x = sp.x + Math.cos(a) * r; z = sp.z + Math.sin(a) * r; tries++; } while (terrainHeight(x, z) < .8 && tries < 20);
-      const lvl = randi(def.lvl[0], def.lvl[1]); const e = new Ent({ kind: 'enemy', name: def.name, lvl, team: 'foe', def, rig: makeMonster(def), x, z, realm: 'world', rot: rng() * 6.28 });
+      const lvl = def.lvl[0] + Math.floor(rng() * (def.lvl[1] - def.lvl[0] + 1)); const e = new Ent({ kind: 'enemy', name: def.name, lvl, team: 'foe', def, rig: makeMonster(def), x, z, realm: 'world', rot: rng() * 6.28 });
       e.key = sp.mob; e.respawn = true; e.spawn = sp; SPAWNED.push(e);
     }
   }
 }
-function respawnEnemy(e) {
-  const sp = e.spawn; let x, z, t = 0; do { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * sp.r; x = sp.x + Math.cos(a) * r; z = sp.z + Math.sin(a) * r; t++; } while (terrainHeight(x, z) < .8 && t < 20);
-  e.pos.set(x, ground(x, z), z); e.home = { x, z }; e.dead = false; e.lvl = randi(e.def.lvl[0], e.def.lvl[1]); e.recalc(); e.hp = e.mhp; e.engaged = false; e.enm.clear(); e.tagged.clear(); e.statuses = []; e.st.s = 'idle'; e.rig.root.visible = true; e.rig.inner.rotation.set(0, 0, 0); e.rig.inner.position.y = 0; e.respawnT = null;
+function respawnEnemy(e, seed) {
+  const rnd = seed != null ? mulberry(seed) : Math.random;
+  const sp = e.spawn; let x, z, t = 0; do { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * sp.r; x = sp.x + Math.cos(a) * r; z = sp.z + Math.sin(a) * r; t++; } while (terrainHeight(x, z) < .8 && t < 20);
+  e.pos.set(x, ground(x, z), z); e.home = { x, z }; e.dead = false; e.lvl = e.def.lvl[0] + Math.floor(rnd() * (e.def.lvl[1] - e.def.lvl[0] + 1)); e.recalc(); e.hp = e.mhp; e.engaged = false; e.enm.clear(); e.tagged.clear(); e.statuses = []; e.st.s = 'idle'; e.rig.root.visible = true; e.rig.inner.rotation.set(0, 0, 0); e.rig.inner.position.y = 0; e.respawnT = null;
 }
 /* ---------------- gathering nodes ---------------- */
 const NODES = [];
@@ -10455,7 +10458,7 @@ const UI = {
   log(msg, cls = 'sys') { this._line(msg, cls); },
   chat(name, msg, type = 'say') { const cls = type === 'party' ? 'party' : type === 'shout' ? 'shout' : type === 'npc' ? 'npc' : 'say'; this._line(`<b>${esc(name)}</b>${type === 'shout' ? ' shouts' : ''}: ${esc(msg)}`, cls); if (type !== 'shout') { const e = G.ents.find(x => x.name === name && x.realm === G.realm); if (e) this.bubble(e, msg); } },
   _line(html, cls) {
-    const L = $('#chatLog'); const d = el('div', 'c-' + cls, html); d.dataset.k = cls === 'cmb' ? 'cmb' : ['say', 'shout', 'party', 'emote'].includes(cls) ? 'soc' : 'sys';
+    const L = $('#chatLog'); const d = el('div', 'c-' + cls, html); d.dataset.k = cls === 'cmb' ? 'cmb' : ['say', 'shout', 'party', 'emote', 'whisper'].includes(cls) ? 'soc' : 'sys';
     if (this.chatFilter !== 'all' && d.dataset.k !== this.chatFilter) d.style.display = 'none';
     const atBottom = L.scrollTop + L.clientHeight >= L.scrollHeight - 30; L.appendChild(d); while (L.children.length > 160) L.removeChild(L.firstChild); if (atBottom) L.scrollTop = L.scrollHeight;
   },
@@ -10487,11 +10490,11 @@ const UI = {
     for (const e of near) {
       v.copy(e.pos); v.y += (e.rig ? e.rig.H : 2) + .45 + (e.mounted ? 1.2 : 0); v.project(cam); if (v.z > 1) continue;
       let d = pool[used]; if (!d) { d = el('div', 'plate'); $('#plates').appendChild(d); pool.push(d); } used++;
-      const cls = e === P ? 'me' : e.kind === 'npc' ? 'npc' : e.kind === 'enemy' ? (e.engaged || e.def.aggro ? 'enemy' : 'passive') : e.kind === 'ally' ? 'party' : 'sim';
+      const cls = e === P ? 'me' : e.kind === 'npc' ? 'npc' : e.kind === 'enemy' ? (e.engaged || e.def.aggro ? 'enemy' : 'passive') : e.kind === 'ally' || e.inParty ? 'party' : e.kind === 'remote' ? 'real' : 'sim';
       let html = '';
       if (e.kind === 'npc') { const m = npcMarker(e.npc); if (m) html += `<span class="mk">${m}</span>`; html += esc(e.name) + (e.title ? `<span class="tt">&lt;${esc(e.title)}&gt;</span>` : ''); }
       else if (e.kind === 'enemy') { html = `${e.def.boss ? '' : 'Lv' + e.lvl + ' '}${esc(e.name)}`; if (e === G.target || e.hp < e.mhp) html += `<div class="hb"><i style="width:${e.hp / e.mhp * 100}%"></i></div>`; }
-      else html = esc(e.name) + (e === P ? '' : e.kind === 'sim' ? `<span class="tt" style="color:#9ab">Lv${e.lvl} ${JOBS[e.job].name}</span>` : '');
+      else html = esc(e.name) + (e === P ? '' : (e.kind === 'sim' || e.kind === 'remote') ? `<span class="tt" style="color:#9ab">Lv${e.lvl} ${JOBS[e.job].name}${e.kind === 'remote' ? ' · player' : ''}</span>` : '');
       if (e === G.target) html = `<span style="color:#ffe27a">▼</span><br>` + html;
       if (d._h !== html) { d.innerHTML = html; d._h = html; } if (d._c !== cls) { d.className = 'plate ' + cls; d._c = cls; }
       d.style.left = ((v.x + 1) / 2 * W) + 'px'; d.style.top = ((1 - v.y) / 2 * H) + 'px'; d.style.display = ''; d.style.opacity = e.dead ? .4 : 1;
@@ -11115,7 +11118,7 @@ function frame(now) {
   if (G.realm === 'world') { questTick(); riftTick(dt); simChatter(dt); for (const n of NODES) if (!n.ready) { n.t -= dt; if (n.t <= 0) { n.ready = true; n.mesh.visible = true; } } }
   else instTick(dt);
   queueTick(dt); zoneTick(dt);
-  updateCamera(dt); updateGuide(dt);
+  updateCamera(dt); updateGuide(dt); netTick(dt);
   if (G.realm === 'world') {
         const sk = updateSky(G.hour, G.player.pos, ZONES[G.curZone || 'forest'].fog, dt);
     R.lampMat.opacity = clamp((.12 - sk.sunUp) * 4, 0, 1); if (R.water.material.map) { R.water.material.map.offset.x += dt * .012; R.water.material.map.offset.y += dt * .006; }
@@ -11990,6 +11993,7 @@ function updateGuide(dt) {
 /* tracker: always show a "Next" line; tap a quest to track it */
 const _rt = UI.renderTracker; UI.renderTracker = function () {
   _rt.call(UI); const g = GUIDE.g; const T = $('#tracker'); if (!T) return;
+  if (g) T.querySelectorAll('h4').forEach(h => { if (h.textContent === 'Next') { const n = h.nextElementSibling; if (n) n.remove(); h.remove(); } });
   if (g && G.player) {
     const d = g.here ? '' : ` · ${Math.round(Math.hypot(g.x - G.player.pos.x, g.z - G.player.pos.z))}m`;
     const box = el('div', 'q guide', `<b>➤ Next</b><div>${esc(g.label)}<span class="minor">${d}</span></div>`); T.insertBefore(box, T.firstChild); T._innerHTML = null;
@@ -12065,6 +12069,318 @@ const _pp = pollPad; pollPad = function (dt) {
   if (!UI.assigning) PAD.assignFor = null;
   if (UI.assigning && !(UI.wins.jobs && UI.wins.jobs.open)) { UI.assigning = null; document.body.style.cursor = ''; }
 };
+
+/* ==========================================================================
+   Section 13: Multiplayer — shared world over WebSockets (server.js):
+   other players, shared monsters & kill credit, chat channels, friends,
+   parties (private & public), item/gold mail, inspection, summons
+   ========================================================================== */
+const NET = { ws: null, on: false, want: false, id: null, name: null, players: new Map(), party: null, friends: [], reqs: [], pub: [], mailLog: [], retry: 1, sendT: 0, profT: 0, lastProf: '', lastWhisper: null, status: 'offline' };
+function netDefaultUrl() {
+  try { const s = localStorage.getItem('aetherfall_server'); if (s) return s; } catch (e) { }
+  if ((location.protocol === 'http:' || location.protocol === 'https:') && !/github\.io$|githubusercontent/.test(location.hostname)) return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  return null;
+}
+function netNormalize(u) { u = String(u || '').trim(); if (!u) return ''; if (!/^wss?:\/\//.test(u)) u = (/^https:/.test(u) ? 'wss://' : 'ws://') + u.replace(/^https?:\/\//, ''); if (!/\/ws$/.test(u)) u = u.replace(/\/+$/, '') + '/ws'; return u; }
+function netIds() {
+  const S = G.save; const r = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  if (!S.netId) S.netId = 'p' + r(); if (!S.netToken) S.netToken = r() + r(); return { id: S.netId, token: S.netToken };
+}
+function netSend(m) { if (NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(m)); }
+function netProfile() {
+  const S = G.save; const gear = {}; for (const s of SLOTS) { const it = s === 'weapon' ? S.weapons[S.job] : S.gear[s]; if (it) gear[s] = it.id + (it.hq ? '+' : ''); }
+  const eqd = Object.values(gear); const ilvl = eqd.length ? Math.round(eqd.reduce((a, id) => a + ((ITEMS[id.replace('+', '')] || {}).ilvl || 0), 0) / SLOTS.length) : 0;
+  const jobs = {}; for (const j in S.jobs) if (S.jobs[j].unlocked) jobs[j] = S.jobs[j].lvl;
+  return { look: Object.assign({}, S.look, { dye: S.look.dye }), job: S.job, lvl: S.jobs[S.job].lvl, gear, ilvl, jobs };
+}
+function netConnect(url) {
+  url = netNormalize(url || netDefaultUrl()); if (!url || !G.save) return false;
+  netDisconnect(true); NET.want = true; NET.url = url; NET.status = 'connecting'; UI.dirtyNet = true;
+  let ws; try { ws = new WebSocket(url); } catch (e) { NET.status = 'error'; return false; }
+  NET.ws = ws;
+  ws.onopen = () => { const ids = netIds(); NET.retry = 1; netSend(Object.assign({ t: 'hello', id: ids.id, token: ids.token, name: G.save.name }, netProfile())); };
+  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } try { netHandle(m); } catch (e) { console.error('net', m.t, e); } };
+  ws.onclose = () => { const was = NET.on; netCleanup(); if (was) UI.log('Disconnected from the world server.', 'err'); if (NET.want) { NET.status = 'reconnecting'; setTimeout(() => { if (NET.want && (!NET.ws || NET.ws.readyState > 1)) netConnect(NET.url); }, Math.min(30000, 1000 * (NET.retry = Math.min(30, NET.retry * 2)))); } else NET.status = 'offline'; UI.dirtyNet = true; };
+  ws.onerror = () => { };
+  return true;
+}
+function netDisconnect(keepWant) { if (!keepWant) NET.want = false; if (NET.ws) { const w = NET.ws; NET.ws = null; w.onclose = null; try { w.close(); } catch (e) { } } netCleanup(); NET.status = 'offline'; UI.dirtyNet = true; }
+function netCleanup() {
+  NET.on = false; for (const r of NET.players.values()) removeRemote(r); NET.players.clear(); NET.party = null; UI.dirtyParty = true;
+  for (const e of SPAWNED) if (e.dead && e.respawnT == null) e.respawnT = 15 + Math.random() * 10; // resume local respawns
+}
+/* ---------------- remote players ---------------- */
+function remoteLook(p) { const l = Object.assign({ anc: 'vaelin', height: .5, model: 'Knight' }, p.look || {}); return l; }
+function addRemote(p) {
+  let r = NET.players.get(p.id); const sig = JSON.stringify([p.look, p.job]);
+  if (r && r.sig === sig) { Object.assign(r.p, p); if (r.ent) { r.ent.name = p.name; r.ent.lvl = p.lvl || r.ent.lvl; } return r; }
+  if (r) removeRemote(r);
+  r = { p, sig, tx: 0, ty: 0, tz: 0, tr: 0, a: 'idle', realm: 'world', ent: null, mount: null };
+  NET.players.set(p.id, r); return r;
+}
+function ensureRemoteEnt(r) {
+  if (r.ent || r.realm !== 'world' || G.realm !== 'world') return;
+  const p = r.p; const look = remoteLook(p); const rig = makeHumanoid(look); equipWeapon(rig, JOBS[p.job] ? JOBS[p.job].weapon : 'sword', 0xc0c0c0, look.dye || '#c9a95f');
+  const e = new Ent({ kind: 'remote', name: p.name, lvl: p.lvl || 1, team: 'friend', job: JOBS[p.job] ? p.job : 'warden', rig, x: r.tx, z: r.tz, rot: r.tr, realm: 'world' });
+  e.netId = p.id; e.title = p.title; e.pos.y = r.ty; r.ent = e;
+}
+function removeRemote(r) { if (r.ent) { if (G.target === r.ent) setTarget(null); r.ent.remove(); r.ent = null; } if (r.mount) { if (r.mount.root.parent) r.mount.root.parent.remove(r.mount.root); r.mount = null; } }
+function updateRemotes(dt) {
+  for (const r of NET.players.values()) {
+    const vis = r.realm === 'world' && G.realm === 'world';
+    if (!vis) { if (r.ent) removeRemote(r); continue; }
+    if (!r.ent && Math.hypot(r.tx - G.player.pos.x, r.tz - G.player.pos.z) < 220) ensureRemoteEnt(r);
+    const e = r.ent; if (!e) continue;
+    const k = Math.min(1, dt * 10); const jump = Math.hypot(r.tx - e.pos.x, r.tz - e.pos.z) > 25;
+    if (jump) e.pos.set(r.tx, r.ty, r.tz); else { e.pos.x += (r.tx - e.pos.x) * k; e.pos.z += (r.tz - e.pos.z) * k; e.pos.y += (r.ty - e.pos.y) * k; }
+    e.rot += angDiff(e.rot, r.tr) * k;
+    const prevS = e.st.s; e.st.s = r.a; if ((r.a === 'attack' || r.a === 'shoot') && prevS !== r.a) e.st.at = 0; else e.st.at = (e.st.at || 0) + dt / .45;
+    e.inParty = !!(NET.party && NET.party.members.some(m => m.id === r.p.id));
+    if (r.m && !r.mount) { r.mount = makeSunfox(); R.world.add(r.mount.root); } else if (!r.m && r.mount) { R.world.remove(r.mount.root); r.mount = null; }
+    if (r.mount) { r.mount.root.position.copy(e.pos); r.mount.root.rotation.y = e.rot; r.mount.root.visible = e.rig.root.visible; animate(r.mount, { s: r.a === 'ride' && r.moving ? 'run' : 'idle' }, G.t, dt); }
+  }
+}
+/* ---------------- message handling ---------------- */
+function netHandle(m) {
+  switch (m.t) {
+    case 'welcome': {
+      NET.on = true; NET.id = m.you.id; NET.name = m.you.name; NET.status = 'online'; G.hour = m.hour;
+      if (m.you.name !== G.save.name) UI.log(`Another adventurer already uses the name ${esc(G.save.name)} here — you appear as <b>${esc(m.you.name)}</b>.`, 'sys');
+      for (const p of m.players) addRemote(p);
+      NET.friends = m.friends; NET.reqs = m.reqs; NET.party = m.party; NET.pub = m.pubparties;
+      for (const [k, hp, mhp, dead] of m.enemies) { const e = SPAWNED[k]; if (!e) continue; if (dead) { if (!e.dead) { e.netKill = 1; kill(e, null); } e.respawnT = null; e.deadT = 99; } else if (mhp === e.mhp) e.hp = Math.min(e.hp, hp); }
+      for (const ml of m.mail) receiveMail(ml);
+      UI.toast('Connected', `${m.players.length + 1} adventurer${m.players.length ? 's' : ''} in this world`); UI.log(`<b>Online:</b> connected to the shared world. Press <b>O</b> (or Menu → Social) for friends and parties. Chat: /s say · /sh shout · /p party · /w Name message.`, 'sys');
+      for (const r of NET.reqs) UI.log(`Friend request from <b>${esc(r.name)}</b> — open Social (O) to answer.`, 'sys');
+      UI.dirtyParty = UI.dirtyNet = true; NET.lastProf = ''; break;
+    }
+    case 'pj': { const r = addRemote(m.p); if (m.joined) UI.log(`${esc(m.p.name)} has entered the world.`, 'sys'); UI.dirtyNet = true; break; }
+    case 'pl': { const r = NET.players.get(m.id); if (r) { removeRemote(r); NET.players.delete(m.id); } UI.dirtyNet = true; break; }
+    case 'snap': {
+      if (Math.abs(angDiff(G.hour / 24 * Math.PI * 2, m.hour / 24 * Math.PI * 2)) > .02) G.hour = m.hour;
+      for (const [id, x, y, z, rr, a, mo, hp, mhp, realm] of m.list) {
+        if (id === NET.id) continue; const r = NET.players.get(id); if (!r) continue;
+        r.moving = Math.hypot(x - r.tx, z - r.tz) > .02; Object.assign(r, { tx: x, ty: y, tz: z, tr: rr, a, m: mo, realm }); r.p.hp = hp; r.p.mhp = mhp;
+        if (r.ent) { r.ent.mhp = Math.max(1, mhp); r.ent.hp = hp; r.ent.dead = hp <= 0 && mhp > 0; }
+      }
+      break;
+    }
+    case 'chat': {
+      const ch = m.ch === 'party' ? 'party' : m.ch === 'shout' ? 'shout' : m.ch === 'whisper' ? 'whisper' : 'say';
+      if (ch === 'whisper') { const mine = m.fromId === NET.id; if (!mine) NET.lastWhisper = m.from; UI._line(`<b>${mine ? '→ ' + esc(m.to) : esc(m.from) + ' →'}</b> ${esc(m.text)}`, 'whisper'); if (!mine) Sound.sfx.ui(); }
+      else { UI._line(`<b>${esc(m.from)}</b>${ch === 'shout' ? ' shouts' : ch === 'party' ? ' (party)' : ''}: ${esc(m.text)}`, ch); if (ch === 'say') { const r = NET.players.get(m.fromId); const e = m.fromId === NET.id ? G.player : r && r.ent; if (e) UI.bubble(e, m.text); } }
+      break;
+    }
+    case 'emote': { const r = NET.players.get(m.id); if (r && r.ent && r.ent.dist(G.player) < 40) UI.log(`${esc(m.name)} ${esc({ wave: 'waves', cheer: 'cheers', dance: 'dances', bow: 'bows', sit: 'sits down' }[m.e] || m.e)}${m.target ? ' at ' + esc(m.target) : ''}.`, 'emote'); break; }
+    case 'sys': UI.log(esc(m.text), 'sys'); break;
+    case 'who': UI.log(`<b>${m.list.length} online:</b> ` + m.list.map(p => `${esc(p.name)} (Lv${p.lvl} ${JOBS[p.job] ? JOBS[p.job].name : ''}${p.zone ? ', ' + esc(p.zone) : ''})`).join(' · '), 'sys'); break;
+    case 'friends': NET.friends = m.list; NET.reqs = m.reqs; UI.dirtyNet = true; break;
+    case 'fr_in': UI.toast('Friend Request', m.from.name); Sound.sfx.alert(); netAsk(`Friend request`, `<b>${esc(m.from.name)}</b> would like to be your friend.`, [['Accept', () => netSend({ t: 'fr_ans', id: m.from.id, ok: true })], ['Decline', () => netSend({ t: 'fr_ans', id: m.from.id, ok: false })], ['Later', null]]); break;
+    case 'party': { const had = !!NET.party; NET.party = m.party; UI.dirtyParty = UI.dirtyNet = true; if (!had && m.party && m.party.members.length > 1) Sound.sfx.quest(); break; }
+    case 'pubparties': NET.pub = m.list; UI.dirtyNet = true; break;
+    case 'p_invite': UI.toast('Party Invitation', m.from); Sound.sfx.alert(); netAsk('Party invitation', `<b>${esc(m.from)}</b> invites you to join <b>${esc(m.label)}</b>.`, [['Join', () => netSend({ t: 'p_ans', pid: m.pid, ok: true })], ['Decline', () => netSend({ t: 'p_ans', pid: m.pid, ok: false })]]); break;
+    case 'p_summon': if (G.realm === 'world') netAsk('Join your party', `<b>${esc(m.from)}</b> asks the party to gather${m.zone ? ' in ' + esc(m.zone) : ''}. Travel there now (free)?`, [['Travel', () => { if (G.player.inCombat > 0) return UI.err('You cannot travel during combat.'); teleportTo(m.x + rand(-3, 3), m.z + rand(-3, 3)); }], ['Stay', null]]); break;
+    case 'mail': for (const ml of m.mail) receiveMail(ml); break;
+    case 'send_fail': if (m.item) addItem(m.item.id, m.item.n, m.item.hq, true); if (m.gold) G.save.gold += m.gold; break;
+    case 'healed': if (!G.player.dead) doHeal(G.player, G.player, 0, { raw: m.amt }); break;
+    case 'inspectR': showInspect(m); break;
+    case 'ehp': { const e = SPAWNED[m.e]; if (!e || e.dead) break; if (m.full) e.hp = e.mhp; else if (m.mhp === e.mhp) e.hp = Math.min(e.hp, m.hp); else e.hp = Math.round(e.mhp * m.hp / m.mhp);
+      if (m.by !== NET.id && !e.engaged) { const r = NET.players.get(m.by); if (r && r.ent) { e.faceTo(r.ent); e.anim = .5; e.st.s = 'attack'; e.st.at = 0; e.tagged.add(-1); } } break; }
+    case 'edead': { const e = SPAWNED[m.e]; if (!e) break; if (!e.dead) { e.netKill = 1; kill(e, null); } e.respawnT = null; if (m.credit.includes(NET.id) && !e.credited) { e.credited = 1; onEnemyKilled(e); } break; }
+    case 'eres': { const e = SPAWNED[m.e]; if (e) { respawnEnemy(e, m.seed); e.credited = 0; e.netKill = 0; } break; }
+    case 'denied': NET.want = false; UI.popup('Cannot join this world', esc(m.why), [['OK', null]]); break;
+  }
+}
+function netAsk(title, html, btns) { if (!$('#popup').classList.contains('hidden')) { UI.log(`${html} <span class="minor">(open Social to respond)</span>`, 'sys'); if (btns[0]) NET.pendingAsk = { title, html, btns }; return; } UI.popup(title, html, btns); }
+function receiveMail(ml) {
+  const parts = []; if (ml.item && ITEMS[ml.item.id]) { addItem(ml.item.id, ml.item.n, ml.item.hq, true); parts.push(`${ml.item.n > 1 ? ml.item.n + '× ' : ''}${ITEMS[ml.item.id].name}`); }
+  if (ml.gold) { G.save.gold += ml.gold; parts.push(`${fmt(ml.gold)} gold`); }
+  if (!parts.length) return; NET.mailLog.unshift({ from: ml.from, what: parts.join(' + '), note: ml.note, at: ml.at || Date.now() });
+  UI.toast('Gift Received', `${ml.from}: ${parts.join(' + ')}`); UI.log(`<b>${esc(ml.from)}</b> sent you ${esc(parts.join(' + '))}${ml.note ? ` — "${esc(ml.note)}"` : ''}.`, 'loot'); Sound.sfx.quest(); saveGame(true); UI.dirtyNet = true;
+}
+/* ---------------- per-frame networking ---------------- */
+function netTick(dt) {
+  if (!NET.on) return; const P = G.player;
+  NET.sendT -= dt; if (NET.sendT <= 0) { NET.sendT = .1; netSend({ t: 'st', x: P.pos.x, y: P.pos.y, z: P.pos.z, r: P.rot, a: P.mounted ? 'ride' : P.st.s, m: P.mounted ? 1 : 0, hp: P.hp, mhp: P.mhp, realm: G.realm, zone: G.inst ? G.inst.def.name : (G.lastZone && CITIES[G.lastZone] ? CITIES[G.lastZone].name : ZONES[G.curZone || 'forest'].name) }); }
+  NET.profT -= dt; if (NET.profT <= 0) { NET.profT = 2; const pr = netProfile(); const sig = JSON.stringify(pr); if (sig !== NET.lastProf) { NET.lastProf = sig; netSend(Object.assign({ t: 'profile' }, pr)); } }
+  updateRemotes(dt);
+}
+/* ---------------- hooks into game systems ---------------- */
+const _applyDamage = applyDamage; applyDamage = function (src, tgt, dmg, o) {
+  const hpBefore = tgt.hp; const r = _applyDamage(src, tgt, dmg, o);
+  if (NET.on && tgt.netIdx != null && src === G.player && r > 0) netSend({ t: 'hit', e: tgt.netIdx, d: Math.min(r, Math.max(0, hpBefore)), mhp: tgt.mhp });
+  return r;
+};
+const _doHeal = doHeal; doHeal = function (src, tgt, pot, o = {}) { const eff = _doHeal(src, tgt, pot, o); if (NET.on && tgt && tgt.kind === 'remote' && src === G.player && !o.raw) netSend({ t: 'heal', to: tgt.netId, amt: Math.round(pot / 100 * src.ap * 1.15) }); return eff; };
+// party frames: real party members while in the open world
+const _rp = UI.renderParty; UI.renderParty = function () {
+  if (G.inst || !NET.party) return _rp.call(UI);
+  const P = G.player; const list = [P];
+  for (const m of NET.party.members) { if (m.id === NET.id) continue; const r = NET.players.get(m.id); const e = r && r.ent; list.push(e || { name: m.name, job: JOBS[m.job] ? m.job : 'warden', lvl: m.lvl || '?', hp: r ? r.p.hp : (m.hp || 0), mhp: r ? (r.p.mhp || 1) : (m.mhp || 1), mp: 1, mmp: 1, statuses: [], dead: false, away: !m.online, zone: m.zone }); }
+  const root = $('#party');
+  root.innerHTML = `<div class="minor" style="display:flex;justify-content:space-between;padding:0 3px"><span>${esc(NET.party.label)}${NET.party.pub ? ' · public' : ''}</span><span>${NET.party.members.length}/8</span></div>` + list.map((m, i) => `<div class="pm${G.target === m ? ' tsel' : ''}${m.away ? ' dis' : ''}" data-i="${i}" style="${m.away ? 'opacity:.5' : ''}"><img class="ji" src="${iconURL([JOBS[m.job].glyph, ROLES[JOBS[m.job].role].col])}"><div class="nm"><b>${(NET.party.members.find(x => x.id === (m === P ? NET.id : m.netId)) || {}).id === NET.party.leader ? '♛ ' : ''}${esc(m.name)}</b><div class="bar"><i style="width:${m.dead ? 0 : clamp(m.hp / m.mhp * 100, 0, 100)}%"></i></div>${m.statuses ? '' : ''}<div class="minor" style="font-size:10px">${m.away ? 'offline' : m.zone && !m.isMesh && !m.pos ? esc(m.zone) : ''}</div></div><span class="lv">${m.dead ? '☠' : 'Lv' + m.lvl}</span></div>`).join('');
+  root.querySelectorAll('.pm').forEach(d => d.onclick = () => { const m = list[+d.dataset.i]; if (m.pos) setTarget(m); });
+};
+// nameplates & minimap colours for real players
+const _dmm = UI.drawMinimap.bind(UI); UI.drawMinimap = function () {
+  _dmm(); if (!NET.on || G.realm !== 'world') return; const cv = $('#minimap'), g = cv.getContext('2d'), W = cv.width, P = G.player; const sc = W / 170;
+  g.save(); g.beginPath(); g.arc(W / 2, W / 2, W / 2, 0, Math.PI * 2); g.clip();
+  for (const r of NET.players.values()) { if (r.realm !== 'world') continue; const x = W / 2 + (r.tx - P.pos.x) * sc, y = W / 2 + (r.tz - P.pos.z) * sc; const party = NET.party && NET.party.members.some(m => m.id === r.p.id); g.fillStyle = party ? '#6dff8e' : '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath(); g.arc(clamp(x, 4, W - 4), clamp(y, 4, W - 4), party ? 4 : 3, 0, 6.3); g.fill(); g.stroke(); }
+  g.restore();
+};
+// player context menu via F / A / tap
+const _fi = findInteract; findInteract = function () { const T = G.target; if (G.realm === 'world' && T && T.kind === 'remote' && !T.removed && T.dist(G.player) < 14) return { type: 'player', e: T, label: 'Interact with ' + T.name }; return _fi(); };
+const _int = interact; interact = function () { const it = findInteract(); if (it && it.type === 'player') return playerMenu(it.e); return _int(); };
+function playerMenu(e) {
+  const id = e.netId, name = e.name; const isFriend = NET.friends.some(f => f.id === id); const inParty = NET.party && NET.party.members.some(m => m.id === id);
+  const opts = [];
+  if (!inParty) opts.push(['Invite to party', () => { UI.closeDialog(); netSend({ t: 'p_inv', id }); }, 'gold']);
+  if (!isFriend) opts.push(['Add friend', () => { UI.closeDialog(); netSend({ t: 'fr_req', id, name }); }]);
+  opts.push(['Whisper', () => { UI.closeDialog(); startChat(`/w ${name} `); }]);
+  opts.push(['Send item / gold', () => { UI.closeDialog(); sendDialog(name, id); }]);
+  opts.push(['Inspect', () => { UI.closeDialog(); netSend({ t: 'inspect', id }); }]);
+  opts.push(['Wave', () => { UI.closeDialog(); G.player.faceTo(e); chatCommand('/wave'); }]);
+  opts.push(['Close', null]);
+  UI.dialog(name, `Lv${e.lvl} ${JOBS[e.job] ? JOBS[e.job].name : ''}${isFriend ? ' · Friend' : ''}${inParty ? ' · Party member' : ''}`, opts);
+}
+function startChat(prefix) { const c = $('#chatInput'); if (IS_TOUCH) $('#chat').classList.add('open'); c.value = prefix; c.focus(); }
+function showInspect(m) {
+  const W = UI.win('inspect', 'Inspect', 380, null, 90); W.title.textContent = m.name;
+  W.body.innerHTML = `<div class="minor">Lv${m.lvl} ${JOBS[m.job] ? JOBS[m.job].name : ''} · Average item level ${m.ilvl || 0}</div><div class="minor" style="margin:4px 0 8px">${Object.entries(m.jobs || {}).map(([j, l]) => `${JOBS[j] ? JOBS[j].name : j} ${l}`).join(' · ')}</div><div class="list">${SLOTS.map(s => { const raw = (m.gear || {})[s]; const id = raw ? raw.replace('+', '') : null; const d = id && ITEMS[id]; return `<div class="li"><span>${SLOT_NAMES[s]}</span><span class="r-${d ? d.rarity || 'common' : 'common'}">${d ? esc(d.name) + (raw.endsWith('+') ? ' (HQ)' : '') + ` <span class="minor">iLvl ${d.ilvl}</span>` : '<span class="minor">—</span>'}</span></div>`; }).join('')}</div>`;
+  UI.open('inspect');
+}
+/* send items & gold */
+function sendDialog(toName, toId, invIdx) {
+  if (!NET.on) return UI.err('Connect to a world server to send items (Menu → Multiplayer).');
+  const S = G.save; const W = UI.win('send', 'Send Item or Gold', 420, null, 90);
+  let sel = invIdx != null ? invIdx : null; let qty = 1; let to = toName || ''; let toI = toId || null;
+  const recips = [...(NET.party ? NET.party.members.filter(m => m.id !== NET.id).map(m => ({ id: m.id, name: m.name })) : []), ...NET.friends.map(f => ({ id: f.id, name: f.name + (f.online ? '' : ' (offline)') }))].filter((r, i, a) => a.findIndex(x => x.id === r.id) === i);
+  const render = () => {
+    const it = sel != null ? S.inv[sel] : null; const d = it && ITEMS[it.id];
+    W.body.innerHTML = `<div class="minor">Recipient</div><div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px">${recips.map(r => `<button class="btn small${toI === r.id ? ' gold' : ''}" data-rid="${r.id}">${esc(r.name)}</button>`).join('') || '<span class="minor">No friends or party members yet — type a name:</span>'}</div>
+      <input id="sendTo" placeholder="…or type a name" value="${esc(toI ? '' : to)}" style="width:100%;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px">
+      <div class="minor" style="margin-top:8px">Item ${d ? `— <b class="r-${d.rarity || 'common'}">${esc(d.name)}</b>` : '(optional)'}</div>
+      <div class="grid" style="margin:4px 0">${S.inv.map((x, i) => ITEMS[x.id].type === 'key' ? '' : `<div class="cell${i === sel ? ' padfocus' : ''}" data-i="${i}">${iconImg(ITEMS[x.id].icon)}${x.n > 1 ? `<span class="qty">${x.n}</span>` : ''}</div>`).join('')}</div>
+      ${it && it.n > 1 ? `<div style="display:flex;gap:5px;align-items:center">Quantity: ${[1, Math.max(1, Math.floor(it.n / 2)), it.n].filter((v, i, a) => a.indexOf(v) === i).map(v => `<button class="btn small${qty === v ? ' gold' : ''}" data-q="${v}">${v}</button>`).join('')}</div>` : ''}
+      <div class="minor" style="margin-top:8px">Gold (you have ${fmt(S.gold)})</div><div style="display:flex;gap:5px;flex-wrap:wrap">${[0, 10, 100, 500, 1000].filter(v => v <= S.gold).map(v => `<button class="btn small${(W.gold || 0) === v ? ' gold' : ''}" data-g="${v}">${v ? fmt(v) : 'None'}</button>`).join('')}</div>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end"><button class="btn gold" id="sendGo">Send</button></div>`;
+    W.body.querySelectorAll('[data-rid]').forEach(b => b.onclick = () => { toI = b.dataset.rid; to = ''; render(); });
+    const inp = $('#sendTo'); inp.oninput = e => { to = e.target.value; toI = null; };
+    W.body.querySelectorAll('.cell[data-i]').forEach(c => { c.onclick = () => { sel = +c.dataset.i === sel ? null : +c.dataset.i; qty = 1; render(); }; c.onmouseenter = ev => UI.tipItem(S.inv[+c.dataset.i], ev); c.onmouseleave = () => UI.hideTip(); });
+    W.body.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { qty = +b.dataset.q; render(); });
+    W.body.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { W.gold = +b.dataset.g; render(); });
+    $('#sendGo').onclick = () => {
+      const gold = W.gold || 0; const itn = sel != null ? S.inv[sel] : null; if (!itn && !gold) return UI.err('Choose an item or an amount of gold.'); if (!toI && !to.trim()) return UI.err('Choose who to send to.');
+      if (gold > S.gold) return UI.err('Not enough gold.'); let item = null;
+      if (itn) { const n = Math.min(qty, itn.n); item = { id: itn.id, n, hq: !!itn.hq }; itn.n -= n; if (itn.n <= 0) S.inv.splice(sel, 1); UI.dirtyInv = true; }
+      S.gold -= gold; netSend({ t: 'send', toId: toI, to: to.trim(), item, gold }); saveGame(true); UI.close('send'); Sound.sfx.pickup();
+    };
+  };
+  W.gold = 0; render(); UI.open('send');
+}
+const _rinv = UI.renderInv; UI.renderInv = function () {
+  _rinv.call(UI); if (!NET.on) return; const W = UI.wins.inv; if (!W) return;
+  W.body.querySelectorAll('.cell[data-i]').forEach(c => { const prev = c.onclick; c.onclick = () => { prev(); const it = G.save.inv[+c.dataset.i]; if (!it || ITEMS[it.id].type === 'key') return; const b = el('button', 'btn small', 'Send…'); b.style.marginLeft = '4px'; b.onclick = () => sendDialog(null, null, +c.dataset.i); $('#invAct').appendChild(b); }; });
+};
+/* ---------------- chat commands ---------------- */
+const _cc = chatCommand; chatCommand = function (v) {
+  if (!NET.on) return _cc(v);
+  const say = text => { netSend({ t: 'chat', ch: 'say', text }); simReply(text); };
+  if (!v.startsWith('/')) { if (G.inst) return _cc(v); return say(v); }
+  const [cmd, ...rest] = v.slice(1).split(' '); const arg = rest.join(' ');
+  const emotes = ['wave', 'dance', 'cheer', 'bow', 'sit'];
+  if (emotes.includes(cmd)) { _cc(v); netSend({ t: 'emote', e: cmd, target: G.target && G.target !== G.player ? G.target.name : '' }); return; }
+  switch (cmd) {
+    case 's': case 'say': return say(arg);
+    case 'sh': case 'shout': return netSend({ t: 'chat', ch: 'shout', text: arg });
+    case 'p': case 'party': return netSend({ t: 'chat', ch: 'party', text: arg });
+    case 'w': case 't': case 'tell': case 'whisper': { const m = arg.match(/^"([^"]+)"\s+(.*)$/) || arg.match(/^(\S+(?:\s\d+)?)\s+(.*)$/); const f = NET.friends.find(f => arg.toLowerCase().startsWith(f.name.toLowerCase() + ' ')) || [...NET.players.values()].map(r => r.p).find(p => arg.toLowerCase().startsWith(p.name.toLowerCase() + ' '));
+      if (f) return netSend({ t: 'chat', ch: 'whisper', to: f.name, text: arg.slice(f.name.length + 1) }); if (m) return netSend({ t: 'chat', ch: 'whisper', to: m[1], text: m[2] }); return UI.err('Usage: /w Name message'); }
+    case 'r': case 'reply': if (!NET.lastWhisper) return UI.err('Nobody has whispered you yet.'); return netSend({ t: 'chat', ch: 'whisper', to: NET.lastWhisper, text: arg });
+    case 'invite': return netSend({ t: 'p_inv', name: arg || (G.target && G.target.kind === 'remote' ? G.target.name : '') });
+    case 'friend': case 'addfriend': return netSend({ t: 'fr_req', name: arg || (G.target && G.target.kind === 'remote' ? G.target.name : '') });
+    case 'leave': return netSend({ t: 'p_leave' });
+    case 'who': return netSend({ t: 'who' });
+    case 'help': _cc(v); UI.log('Online: /s say · /sh shout · /p party · /w Name message · /r reply · /invite Name · /friend Name · /leave · /who. Press O for Social.', 'sys'); return;
+  }
+  return _cc(v);
+};
+/* quick chat goes to the party when you are in one */
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-cmd]'); if (!b || !NET.on || !NET.party || b.dataset.cmd.startsWith('/')) return; e.stopImmediatePropagation(); netSend({ t: 'chat', ch: 'party', text: b.dataset.cmd }); }, true);
+
+/* ---------------- Social window ---------------- */
+UI.socialTab = 'friends';
+UI.renderSocial = function () {
+  const W = UI.win('social', 'Social', 520, null, 70); const t = UI.socialTab;
+  const tabs = [['friends', `Friends${NET.reqs.length ? ' (' + NET.reqs.length + ')' : ''}`], ['party', 'Party'], ['players', `Players (${NET.on ? NET.players.size + 1 : 0})`], ['mail', 'Gifts'], ['server', 'Connection']];
+  let h = `<div class="tabs">${tabs.map(([k, n]) => `<span class="tab${k === t ? ' sel' : ''}" data-tab="${k}">${n}</span>`).join('')}</div>`;
+  if (!NET.on && t !== 'server') h += `<p>${NET.status === 'connecting' || NET.status === 'reconnecting' ? 'Connecting to the world server…' : 'You are playing offline.'}</p><p class="minor">To play with others, run <b>server.js</b> on one computer (LAN) or a host online, then connect under <b>Connection</b>.</p><button class="btn gold" data-tab="server">Connection settings</button>`;
+  else if (t === 'friends') {
+    h += `<div style="display:flex;gap:6px;margin-bottom:8px"><input id="frName" placeholder="Add a friend by name" style="flex:1;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px"><button class="btn small gold" id="frAdd">Send request</button></div>`;
+    if (NET.reqs.length) h += `<div class="minor">Requests</div><div class="list" style="margin-bottom:8px">${NET.reqs.map(r => `<div class="li"><span><b>${esc(r.name)}</b> wants to be friends</span><span><button class="btn small gold" data-fa="${r.id}">Accept</button> <button class="btn small" data-fd="${r.id}">Decline</button></span></div>`).join('')}</div>`;
+    h += `<div class="list">${NET.friends.length ? NET.friends.slice().sort((a, b) => b.online - a.online).map(f => `<div class="li${f.online ? '' : ' dis'}"><span><span style="color:${f.online ? '#6dff8e' : '#777'}">●</span> <b>${esc(f.name)}</b> <span class="minor">${f.online ? `Lv${f.lvl} ${JOBS[f.job] ? JOBS[f.job].name : ''}${f.zone ? ' · ' + esc(f.zone) : ''}` : 'offline'}</span></span><span style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">${f.online ? `<button class="btn small" data-w="${esc(f.name)}">Chat</button><button class="btn small" data-inv="${f.id}">Invite</button>` : ''}<button class="btn small" data-send="${f.id}" data-sn="${esc(f.name)}">Send</button><button class="btn small" data-rm="${f.id}">✕</button></span></div>`).join('') : '<p class="minor">No friends yet. Add someone by name, or target a player and press F / A / tap to interact.</p>'}</div>`;
+  } else if (t === 'party') {
+    const p = NET.party;
+    if (!p) {
+      h += `<p class="minor">Create a party and invite friends or nearby players, or join an open party below.</p><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="btn gold" id="pCreate">Create party</button><button class="btn" id="pCreatePub">Create public party</button><input id="pLabel" placeholder="Public party title (e.g. Hunting wolves)" style="flex:1;min-width:160px;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px"></div>`;
+      h += `<div class="minor">Open parties</div><div class="list">${NET.pub.length ? NET.pub.map(o => `<div class="li"><span><b>${esc(o.label)}</b> <span class="minor">${esc(o.leader)} · ${o.size}/8${o.zone ? ' · ' + esc(o.zone) : ''}</span></span><button class="btn small gold" data-pj="${o.pid}">Join</button></div>`).join('') : '<p class="minor">No open parties right now.</p>'}</div>`;
+    } else {
+      const lead = p.leader === NET.id;
+      h += `<div class="cinzel" style="color:#f1d891">${esc(p.label)} <span class="minor">${p.pub ? 'public' : 'private'} · ${p.members.length}/8</span></div><div class="list" style="margin:6px 0">${p.members.map(m => `<div class="li${m.online ? '' : ' dis'}"><span>${m.id === p.leader ? '♛ ' : ''}<b>${esc(m.name)}</b> <span class="minor">${m.online ? `Lv${m.lvl} ${JOBS[m.job] ? JOBS[m.job].name : ''}${m.zone ? ' · ' + esc(m.zone) : ''}` : 'offline'}</span></span><span style="display:flex;gap:3px">${m.id !== NET.id && m.online ? `<button class="btn small" data-w="${esc(m.name)}">Chat</button><button class="btn small" data-send="${m.id}" data-sn="${esc(m.name)}">Send</button>` : ''}${lead && m.id !== NET.id ? `<button class="btn small" data-lead="${m.id}">Make leader</button><button class="btn small" data-kick="${m.id}">Remove</button>` : ''}</span></div>`).join('')}</div>`;
+      h += `<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small gold" id="pChat">Party chat</button><button class="btn small" id="pSummon">Gather party to me</button>${lead ? `<button class="btn small" id="pPub">${p.pub ? 'Make private' : 'Make public'}</button>` : ''}<button class="btn small" id="pLeave">Leave party</button></div><p class="minor">Party members share kill credit for quests and see each other on the map (green). Invite more from Friends or Players.</p>`;
+    }
+  } else if (t === 'players') {
+    const P = G.player; const list = [...NET.players.values()].map(r => ({ id: r.p.id, name: r.p.name, lvl: r.p.lvl, job: r.p.job, d: r.realm === 'world' && G.realm === 'world' ? Math.hypot(r.tx - P.pos.x, r.tz - P.pos.z) : 1e9 })).sort((a, b) => a.d - b.d);
+    h += `<div class="list">${list.length ? list.map(o => { const fr = NET.friends.some(f => f.id === o.id), pm = NET.party && NET.party.members.some(m => m.id === o.id); return `<div class="li"><span><b>${esc(o.name)}</b> <span class="minor">Lv${o.lvl} ${JOBS[o.job] ? JOBS[o.job].name : ''}${o.d < 1e8 ? ' · ' + Math.round(o.d) + 'm' : ''}</span></span><span style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">${pm ? '<span class="minor">party</span>' : `<button class="btn small gold" data-inv="${o.id}">Invite</button>`}${fr ? '' : `<button class="btn small" data-fr="${o.id}" data-fn="${esc(o.name)}">Add friend</button>`}<button class="btn small" data-w="${esc(o.name)}">Chat</button><button class="btn small" data-insp="${o.id}">Inspect</button></span></div>`; }).join('') : '<p class="minor">No one else is online right now.</p>'}</div>`;
+  } else if (t === 'mail') {
+    h += `<p class="minor">Send items or gold from your inventory (Send…) or to a friend from the Friends tab. Gifts to offline friends arrive when they next log in.</p><div class="list">${NET.mailLog.length ? NET.mailLog.map(m => `<div class="li"><span><b>${esc(m.from)}</b> sent ${esc(m.what)}${m.note ? ` — "${esc(m.note)}"` : ''}</span><span class="minor">${new Date(m.at).toLocaleTimeString()}</span></div>`).join('') : '<p class="minor">No gifts received this session.</p>'}</div><button class="btn small gold" id="mailSend" style="margin-top:8px">Send something…</button>`;
+  }
+  if (t === 'server') {
+    const def = netDefaultUrl() || '';
+    h += `<p>Status: <b style="color:${NET.on ? '#6dff8e' : '#ffb07a'}">${NET.on ? 'Online' : NET.status}</b>${NET.url ? ` <span class="minor">${esc(NET.url)}</span>` : ''}</p>
+      <div style="display:flex;gap:6px"><input id="srvUrl" placeholder="e.g. 192.168.1.20:8080 or wss://my-world.onrender.com" value="${esc((NET.url || def).replace(/\/ws$/, ''))}" style="flex:1;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px">${NET.on ? '<button class="btn small" id="srvOff">Go offline</button>' : '<button class="btn small gold" id="srvGo">Connect</button>'}</div>
+      <p class="minor" style="line-height:1.5"><b>LAN:</b> on one computer run <code>node server.js</code> and have everyone open the address it prints (e.g. <code>http://192.168.1.20:8080</code>) — they connect automatically. <b>Online:</b> deploy <code>server.js</code> + <code>index.html</code> to any Node host (see README) and open its address. A page opened from a file or GitHub Pages can connect here to a <code>wss://</code> server.</p>`;
+  }
+  W.body.innerHTML = h;
+  const q = s => W.body.querySelector(s), qa = s => W.body.querySelectorAll(s);
+  qa('[data-tab]').forEach(e => e.onclick = () => { UI.socialTab = e.dataset.tab; UI.renderSocial(); });
+  const fa = q('#frAdd'); if (fa) fa.onclick = () => { const n = q('#frName').value.trim(); if (n) netSend({ t: 'fr_req', name: n }); q('#frName').value = ''; };
+  qa('[data-fa]').forEach(b => b.onclick = () => netSend({ t: 'fr_ans', id: b.dataset.fa, ok: true })); qa('[data-fd]').forEach(b => b.onclick = () => netSend({ t: 'fr_ans', id: b.dataset.fd, ok: false }));
+  qa('[data-rm]').forEach(b => b.onclick = () => UI.popup('Remove friend', 'Remove this friend from your list?', [['Remove', () => netSend({ t: 'fr_rm', id: b.dataset.rm })], ['Cancel', null]]));
+  qa('[data-w]').forEach(b => b.onclick = () => { UI.close('social'); startChat(`/w ${b.dataset.w} `); });
+  qa('[data-inv]').forEach(b => b.onclick = () => netSend({ t: 'p_inv', id: b.dataset.inv }));
+  qa('[data-send]').forEach(b => b.onclick = () => sendDialog(b.dataset.sn, b.dataset.send));
+  qa('[data-fr]').forEach(b => b.onclick = () => netSend({ t: 'fr_req', id: b.dataset.fr, name: b.dataset.fn }));
+  qa('[data-insp]').forEach(b => b.onclick = () => netSend({ t: 'inspect', id: b.dataset.insp }));
+  qa('[data-pj]').forEach(b => b.onclick = () => netSend({ t: 'p_join', pid: +b.dataset.pj }));
+  qa('[data-lead]').forEach(b => b.onclick = () => netSend({ t: 'p_lead', id: b.dataset.lead })); qa('[data-kick]').forEach(b => b.onclick = () => netSend({ t: 'p_kick', id: b.dataset.kick }));
+  const on = (id, fn) => { const e = q('#' + id); if (e) e.onclick = fn; };
+  on('pCreate', () => netSend({ t: 'p_create', pub: false })); on('pCreatePub', () => netSend({ t: 'p_create', pub: true, label: (q('#pLabel') || {}).value || '' }));
+  on('pLeave', () => netSend({ t: 'p_leave' })); on('pSummon', () => { netSend({ t: 'p_summon' }); UI.log('You asked your party to gather at your location.', 'sys'); });
+  on('pPub', () => netSend({ t: 'p_pub', pub: !NET.party.pub })); on('pChat', () => { UI.close('social'); startChat('/p '); });
+  on('mailSend', () => sendDialog());
+  on('srvGo', () => { const u = q('#srvUrl').value.trim(); if (!u) return UI.err('Enter a server address.'); try { localStorage.setItem('aetherfall_server', netNormalize(u)); } catch (e) { } netConnect(u); setTimeout(() => UI.renderSocial(), 800); });
+  on('srvOff', () => { try { localStorage.setItem('aetherfall_server', ''); } catch (e) { } netDisconnect(); UI.renderSocial(); });
+  if (!W.open) UI.open('social');
+};
+/* refresh open social window & connection badge */
+setInterval(() => {
+  if (!G.started) return;
+  if (UI.dirtyNet) { UI.dirtyNet = false; if (UI.wins.social && UI.wins.social.open && !(document.activeElement && document.activeElement.tagName === 'INPUT' && UI.wins.social.el.contains(document.activeElement))) UI.renderSocial(); }
+  const b = $('#netStat'); if (b) { const txt = NET.on ? `● ${NET.players.size + 1} online` : NET.status === 'connecting' || NET.status === 'reconnecting' ? '◌ connecting…' : ''; if (b._t !== txt) { b.textContent = txt; b._t = txt; b.style.color = NET.on ? '#6dff8e' : '#ffb07a'; } }
+  const sb = $('#mbSocial'); if (sb) sb.classList.toggle('alert', NET.reqs.length > 0);
+}, 400);
+/* ---------------- wire into the game ---------------- */
+const _sg2 = startGame; startGame = function (s, n) {
+  _sg2(s, n);
+  const mm = $('#mm'); if (mm && !$('#netStat')) { const d = el('div', ''); d.id = 'netStat'; d.style.fontSize = '11px'; mm.appendChild(d); }
+  const mb = $('#menuBar'); if (mb && !$('#mbSocial')) { const b = el('div', 'mb', IS_TOUCH ? 'Social' : 'Soc<span>O</span>'); b.id = 'mbSocial'; b.title = 'Social: friends & parties'; b.onclick = () => UI.toggle('social', () => UI.renderSocial()); mb.insertBefore(b, mb.children[IS_TOUCH ? 1 : 4] || null); }
+  const url = netDefaultUrl(); if (url) netConnect(url);
+};
+addEventListener('keydown', e => { if (!G.started || (document.activeElement && document.activeElement.tagName === 'INPUT')) return; if (e.key.toLowerCase() === 'o' && !e.repeat) UI.toggle('social', () => UI.renderSocial()); });
+const _rs2 = UI.renderSystem; UI.renderSystem = function () { _rs2.call(UI); const W = UI.wins.sys; const row = W.body.querySelector('[data-open]'); if (row) { const b = el('button', 'btn small gold', 'Social'); b.onclick = () => { UI.close('sys'); UI.socialTab = NET.on ? 'friends' : 'server'; UI.renderSocial(); }; row.parentNode.insertBefore(b, row); } };
+// enemies get stable network ids & deterministic levels (see spawnEnemies)
+const _spE = spawnEnemies; spawnEnemies = function () { _spE(); SPAWNED.forEach((e, i) => e.netIdx = i); };
 
 </script>
 </body>
