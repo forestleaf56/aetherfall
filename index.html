@@ -9392,7 +9392,7 @@ class Ent {
 }
 function playerGearStats() {
   const S = G.save; const g = { pow: 0, vit: 0, crit: 0 };
-  const add = it => { if (!it) return; const d = ITEMS[it.id]; if (!d || !d.stats) return; const m = it.hq ? 1.15 : 1; for (const k in d.stats) g[k] += Math.round((d.stats[k] || 0) * m); };
+  const add = it => { if (!it) return; const d = ITEMS[it.id]; if (!d || !d.stats) return; const m = (it.hq ? 1.15 : 1) * (1 + .06 * (it.up || 0)); for (const k in d.stats) g[k] += Math.round((d.stats[k] || 0) * m); };
   for (const s of SLOTS) if (s !== 'weapon') add(S.gear[s]); add(S.weapons[S.job]); return g;
 }
 function friendsOf(e) { return G.ents.filter(o => o.team === e.team && !o.dead && o.realm === G.realm && o.kind !== 'npc'); }
@@ -9825,14 +9825,14 @@ function equipItem(idx) {
   const S = G.save, it = S.inv[idx]; const d = ITEMS[it.id]; if (!d || d.type !== 'gear') return;
   if (!canEquip(it.id)) { UI.err(`Requires level ${d.lvl}${d.job ? ' ' + JOBS[d.job].name : ''}.`); return; }
   S.inv.splice(idx, 1);
-  if (d.slot === 'weapon') { const old = S.weapons[d.job]; S.weapons[d.job] = { id: it.id, hq: it.hq }; if (old) S.inv.push({ id: old.id, n: 1, hq: old.hq }); }
-  else { const old = S.gear[d.slot]; S.gear[d.slot] = { id: it.id, hq: it.hq }; if (old) S.inv.push({ id: old.id, n: 1, hq: old.hq }); }
+  if (d.slot === 'weapon') { const old = S.weapons[d.job]; S.weapons[d.job] = { id: it.id, hq: it.hq, up: it.up || 0 }; if (old) S.inv.push({ id: old.id, n: 1, hq: old.hq, up: old.up || 0 }); }
+  else { const old = S.gear[d.slot]; S.gear[d.slot] = { id: it.id, hq: it.hq, up: it.up || 0 }; if (old) S.inv.push({ id: old.id, n: 1, hq: old.hq, up: old.up || 0 }); }
   Sound.sfx.ui(); refreshPlayerLook(); G.player.recalc(); UI.dirtyInv = true; UI.dirtyChar = true;
 }
 function unequip(slot) {
   const S = G.save; if (S.inv.length >= INV_MAX) return UI.err('Inventory full.');
-  if (slot === 'weapon') { const w = S.weapons[S.job]; if (!w) return; S.inv.push({ id: w.id, n: 1, hq: w.hq }); delete S.weapons[S.job]; }
-  else { const g = S.gear[slot]; if (!g) return; S.inv.push({ id: g.id, n: 1, hq: g.hq }); S.gear[slot] = null; }
+  if (slot === 'weapon') { const w = S.weapons[S.job]; if (!w) return; S.inv.push({ id: w.id, n: 1, hq: w.hq, up: w.up || 0 }); delete S.weapons[S.job]; }
+  else { const g = S.gear[slot]; if (!g) return; S.inv.push({ id: g.id, n: 1, hq: g.hq, up: g.up || 0 }); S.gear[slot] = null; }
   refreshPlayerLook(); G.player.recalc(); UI.dirtyInv = true; UI.dirtyChar = true;
 }
 function autoEquipBest() { // equip better gear from inventory if obviously better (used on quest rewards)
@@ -9972,7 +9972,7 @@ function hearth() { const w = WAYSTONES[G.save.home]; UI.log(`You return to ${w.
 function mount() {
   const P = G.player; if (!G.save.mount) return UI.err('You have not learned to summon a mount yet.'); if (G.realm !== 'world') return UI.err('You cannot summon a mount here.');
   if (P.inCombat > 0) return UI.err('You cannot mount during combat.'); if (P.mounted) return dismount();
-  P.mounted = makeSunfox(); R.world.add(P.mounted.root); fxBurst(P.pos.clone().setY(P.pos.y + 1), 0xffe08a, 20, 4, .8, .6); Sound.sfx.quest(); placeWeapons(P.rig, true);
+  P.mounted = makeSunfox(G.save.mountCol); R.world.add(P.mounted.root); fxBurst(P.pos.clone().setY(P.pos.y + 1), 0xffe08a, 20, 4, .8, .6); Sound.sfx.quest(); placeWeapons(P.rig, true);
 }
 function dismount() { const P = G.player; if (!P || !P.mounted) return; R.world.remove(P.mounted.root); P.mounted = null; P.rig.root.position.y = P.pos.y; }
 
@@ -10185,23 +10185,23 @@ function queueExpedition(key) {
 }
 function queueTick(dt) {
   if (!G.queue || G.queue.ready) return; G.queue.t -= dt;
-  if (G.queue.t <= 0) { G.queue.ready = true; Sound.sfx.alert(); const d = DUNGEONS[G.queue.key]; UI.popup('Expedition Ready!', `<b>${d.name}</b><br><span class="minor">${d.desc}</span>`, [['Commence', () => { const k = G.queue.key; G.queue = null; enterInstance(k); }], ['Withdraw', () => { G.queue = null; UI.dirtyQuests = true; }]]); }
+  if (G.queue.t <= 0) { G.queue.ready = true; Sound.sfx.alert(); const d = DUNGEONS[G.queue.key]; UI.popup('Expedition Ready!', `<b>${d.name}</b><br><span class="minor">${d.desc}</span>`, [['Commence', () => { const k = G.queue.key, o = G.queue.opts; G.queue = null; enterInstance(k, o); }], ['Withdraw', () => { G.queue = null; UI.dirtyQuests = true; }]]); }
 }
-function enterInstance(key) {
-  const def = DUNGEONS[key]; const P = G.player; dismount();
+function enterInstance(key, opts = {}) {
+  const def = opts.def || DUNGEONS[key]; const P = G.player; dismount(); const diff = opts.diff || { mode: 'normal', hp: 1, ap: 1 }; const lvl = diff.mode === 'normal' ? def.lvl : Math.max(def.lvl, 30);
   UI.fade(true);
   setTimeout(() => {
-    const prevPos = P.pos.clone();
+    const prevPos = opts.prevPos ? opts.prevPos.clone() : P.pos.clone();
     const built = buildInstance(def);
-    G.inst = Object.assign(built, { key, def, prevPos, unity: 0, unityTank: 0, active: true, room: 0, t: 0, party: [P], wipeT: 0 });
+    G.inst = Object.assign(built, { key, def, prevPos, diff, opts, lvl, unity: 0, unityTank: 0, active: true, room: 0, t: 0, party: [P], wipeT: 0 });
     G.realm = 'inst'; R.scene = R.inst; R.world.remove(P.rig.root); R.inst.add(P.rig.root); P.realm = 'inst';
-    P.realLvl = P.lvl; P.lvl = Math.min(P.lvl, def.lvl); P.recalc(); P.hp = P.mhp; P.mp = P.mmp; P.statuses = P.statuses.filter(s => s.toggle); P.target = null; setTarget(null); P.cds = {};
+    P.realLvl = G.save.jobs[G.save.job].lvl; P.lvl = Math.min(P.realLvl, lvl); P.recalc(); P.hp = P.mhp; P.mp = P.mmp; P.statuses = P.statuses.filter(s => s.toggle); P.target = null; setTarget(null); P.cds = {};
     P.pos.set(rand(-2, 2), 0, def.trial ? 20 : 10); P.rot = Math.PI; CAM.yaw = 0;
     // build party
     const need = def.size === 8 ? { tank: 2, healer: 2, dps: 4 } : { tank: 1, healer: 1, dps: 2 }; need[P.role]--;
     const jobsBy = r => Object.keys(JOBS).filter(j => JOBS[j].role === r);
     let i = 0;
-    for (const r in need) for (let k = 0; k < need[r]; k++) { const a = makeSimEnt(rand(-4, 4), (def.trial ? 22 : 12) + rand(0, 3), def.lvl, pick(jobsBy(r)), 'inst'); a.ai = { idx: i++ }; G.inst.party.push(a); }
+    for (const r in need) for (let k = 0; k < need[r]; k++) { const a = makeSimEnt(rand(-4, 4), (def.trial ? 22 : 12) + rand(0, 3), lvl, pick(jobsBy(r)), 'inst'); a.ai = { idx: i++ }; G.inst.party.push(a); }
     // enemies
     def.rooms.forEach((rm, ri) => {
       const room = G.inst.rooms[ri];
@@ -10210,11 +10210,11 @@ function enterInstance(key) {
         const md = MONSTERS[mk_]; const boss = !!md.boss; const a = k / list.length * Math.PI * 2;
         const x = boss ? 0 : Math.cos(a) * 4, z = boss ? room.z - 4 : room.z + Math.sin(a) * 4;
         const isFinal = ri === def.rooms.length - 1;
-        const e = new Ent({ kind: 'enemy', name: md.name, lvl: def.lvl, team: 'foe', def: md, rig: makeMonster(md), x, z, realm: 'inst', rot: 0, hpMult: boss ? (def.trial ? 62 : isFinal ? 26 : 20) : 2.6, apMult: boss ? (def.trial ? 1.7 : isFinal ? 1.35 : 1.2) : 1.1, mechs: boss ? BOSS_MECHS[mk_] : null });
+        const e = new Ent({ kind: 'enemy', name: md.name, lvl, team: 'foe', def: md, rig: makeMonster(md), x, z, realm: 'inst', rot: 0, hpMult: (boss ? (def.trial ? 62 : isFinal ? 26 : 20) : 2.6) * (diff.hp || 1), apMult: (boss ? (def.trial ? 1.7 : isFinal ? 1.35 : 1.2) : 1.1) * (diff.ap || 1), mechs: boss ? BOSS_MECHS[mk_] : null });
         e.key = mk_; e.room = ri; e.home = { x, z };
       });
     });
-    UI.fade(false); UI.zoneBanner(def.name, def.trial ? 'Trial' : 'Expedition'); Sound.play(def.trial ? 'boss' : 'dungeon');
+    UI.fade(false); UI.zoneBanner(def.name, def.spire ? 'The Endless Spire' : (def.trial ? 'Trial' : 'Expedition') + (diff.label ? ' · ' + diff.label : '')); Sound.play(def.trial ? 'boss' : 'dungeon');
     UI.chat(G.inst.party[1].name, pick(['hello! first time here?', 'o/ let\'s do this', 'hi all, ready when you are', 'gl everyone!']), 'party');
     UI.buildHotbars(); UI.dirtyParty = true; $('#unity').style.display = 'block';
   }, 600);
@@ -10494,7 +10494,7 @@ const UI = {
       let html = '';
       if (e.kind === 'npc') { const m = npcMarker(e.npc); if (m) html += `<span class="mk">${m}</span>`; html += esc(e.name) + (e.title ? `<span class="tt">&lt;${esc(e.title)}&gt;</span>` : ''); }
       else if (e.kind === 'enemy') { html = `${e.def.boss ? '' : 'Lv' + e.lvl + ' '}${esc(e.name)}`; if (e === G.target || e.hp < e.mhp) html += `<div class="hb"><i style="width:${e.hp / e.mhp * 100}%"></i></div>`; }
-      else html = esc(e.name) + (e === P ? '' : (e.kind === 'sim' || e.kind === 'remote') ? `<span class="tt" style="color:#9ab">Lv${e.lvl} ${JOBS[e.job].name}${e.kind === 'remote' ? ' · player' : ''}</span>` : '');
+      else html = esc(e.name) + (e.title && (e === P || e.kind === 'remote') ? `<span class="tt" style="color:#ffe7a0">«${esc(e.title)}»</span>` : '') + (e === P ? '' : (e.kind === 'sim' || e.kind === 'remote') ? `<span class="tt" style="color:#9ab">Lv${e.lvl} ${JOBS[e.job].name}${e.kind === 'remote' ? ' · player' : ''}</span>` : '');
       if (e === G.target) html = `<span style="color:#ffe27a">▼</span><br>` + html;
       if (d._h !== html) { d.innerHTML = html; d._h = html; } if (d._c !== cls) { d.className = 'plate ' + cls; d._c = cls; }
       d.style.left = ((v.x + 1) / 2 * W) + 'px'; d.style.top = ((1 - v.y) / 2 * H) + 'px'; d.style.display = ''; d.style.opacity = e.dead ? .4 : 1;
@@ -11118,7 +11118,7 @@ function frame(now) {
   if (G.realm === 'world') { questTick(); riftTick(dt); simChatter(dt); for (const n of NODES) if (!n.ready) { n.t -= dt; if (n.t <= 0) { n.ready = true; n.mesh.visible = true; } } }
   else instTick(dt);
   queueTick(dt); zoneTick(dt);
-  updateCamera(dt); updateGuide(dt); netTick(dt);
+  updateCamera(dt); updateGuide(dt); netTick(dt); egTick(dt);
   if (G.realm === 'world') {
         const sk = updateSky(G.hour, G.player.pos, ZONES[G.curZone || 'forest'].fog, dt);
     R.lampMat.opacity = clamp((.12 - sk.sunUp) * 4, 0, 1); if (R.water.material.map) { R.water.material.map.offset.x += dt * .012; R.water.material.map.offset.y += dt * .006; }
@@ -11414,9 +11414,9 @@ const _mkMon2 = makeMonster; makeMonster = function (def) {
   }
   return _mkMon2(def);
 };
-makeSunfox = function () {
+makeSunfox = function (col) {
   if (!ASSETS.ok) return makeMonster({ model: 'skyhorn', col: '#f4efe4', scale: 1 });
-  const r = makeFox('#ffe6a8', .024, .35); r.H = 1.8; r.seat = 1.12;
+  const r = makeFox(col || '#ffe6a8', .024, col ? .6 : .35); r.H = 1.8; r.seat = 1.12;
   const saddle = new THREE.Mesh(new THREE.BoxGeometry(.8, .16, 1), mat(0x8a2a2a)); saddle.position.set(0, 1.08, -.05); saddle.castShadow = true; r.root.add(saddle);
   const trim = new THREE.Mesh(new THREE.BoxGeometry(.84, .06, .4), mat(0xc9a95f, { metalness: .5, roughness: .4 })); trim.position.set(0, 1.16, -.05); r.root.add(trim);
   return r;
@@ -12135,7 +12135,7 @@ function updateRemotes(dt) {
     if (jump) e.pos.set(r.tx, r.ty, r.tz); else { e.pos.x += (r.tx - e.pos.x) * k; e.pos.z += (r.tz - e.pos.z) * k; e.pos.y += (r.ty - e.pos.y) * k; }
     e.rot += angDiff(e.rot, r.tr) * k;
     const prevS = e.st.s; e.st.s = r.a; if ((r.a === 'attack' || r.a === 'shoot') && prevS !== r.a) e.st.at = 0; else e.st.at = (e.st.at || 0) + dt / .45;
-    e.inParty = !!(NET.party && NET.party.members.some(m => m.id === r.p.id));
+    e.inParty = !!(NET.party && NET.party.members.some(m => m.id === r.p.id)); e.title = r.p.title || '';
     if (r.m && !r.mount) { r.mount = makeSunfox(); R.world.add(r.mount.root); } else if (!r.m && r.mount) { R.world.remove(r.mount.root); r.mount = null; }
     if (r.mount) { r.mount.root.position.copy(e.pos); r.mount.root.rotation.y = e.rot; r.mount.root.visible = e.rig.root.visible; animate(r.mount, { s: r.a === 'ride' && r.moving ? 'run' : 'idle' }, G.t, dt); }
   }
@@ -12527,7 +12527,7 @@ async function relayRecv(topic, text) {
   relayHandle(o, sub);
 }
 /* presence & state */
-function relayPresence(hello) { const pr = netProfile(); const P = G.player; relayPub('all', { k: 'pres', hello: hello ? 1 : 0, look: pr.look, job: pr.job, lvl: pr.lvl, gear: pr.gear, ilvl: pr.ilvl, jobs: pr.jobs, pub: R2.ecdh.pub, zone: NET.zone || '', x: P ? P.pos.x : 0, z: P ? P.pos.z : 0, realm: G.realm, pid: R2.party && R2.party.pid }); R2.presT = 8; }
+function relayPresence(hello) { const pr = netProfile(); const P = G.player; relayPub('all', { k: 'pres', hello: hello ? 1 : 0, title: pr.title || '', spire: pr.spire | 0, look: pr.look, job: pr.job, lvl: pr.lvl, gear: pr.gear, ilvl: pr.ilvl, jobs: pr.jobs, pub: R2.ecdh.pub, zone: NET.zone || '', x: P ? P.pos.x : 0, z: P ? P.pos.z : 0, realm: G.realm, pid: R2.party && R2.party.pid }); R2.presT = 8; }
 const cellOf = (x, z) => Math.floor(x / 300) + '_' + Math.floor(z / 300);
 function relayCells(force) {
   const P = G.player; if (!P) return; const cx = Math.floor(P.pos.x / 300), cz = Math.floor(P.pos.z / 300); const want = new Set(); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) want.add((cx + a) + '_' + (cz + b));
@@ -12618,7 +12618,7 @@ function relayHandle(o, sub) {
   const P = G.player, me = R2.me; const p = R2.peers.get(o.f);
   switch (o.k) {
     case 'pres': {
-      const prof = { id: o.f, name: String(o.n || 'Adventurer').slice(0, 24), look: o.look, job: o.job, lvl: o.lvl | 0 };
+      const prof = { id: o.f, name: String(o.n || 'Adventurer').slice(0, 24), look: o.look, job: o.job, lvl: o.lvl | 0, title: String(o.title || '').slice(0, 40), spire: o.spire | 0 };
       const isNew = !p; R2.peers.set(o.f, Object.assign(p || {}, prof, { pub: o.pub, gear: o.gear, ilvl: o.ilvl, jobs: o.jobs, zone: o.zone, pid: o.pid || null, last: Date.now(), x: o.x, z: o.z, realm: o.realm }));
       netHandle({ t: 'pj', p: prof, joined: isNew && o.hello ? 1 : 0 });
       if (isNew) { const r = NET.players.get(o.f); if (r) { r.tx = o.x; r.tz = o.z; r.ty = ground(o.x || 0, o.z || 0); r.realm = o.realm || 'world'; } if (o.hello) relayPresence(false); relayFriendsPush(); }
@@ -12712,6 +12712,365 @@ const _rsoc = UI.renderSocial; UI.renderSocial = function () {
     $('#nmAdv').onclick = e => { e.preventDefault(); const cur = netPrefs().broker; UI.popup('Custom relay', `<input id="nmBroker" placeholder="wss://host:port/mqtt (empty = public relays)" value="${esc(cur)}" style="width:100%;padding:6px;background:#111;color:#fff;border:1px solid #c9a95f;border-radius:3px">`, [['Save', () => { setNetPrefs(Object.assign(netPrefs(), { broker: ($('#nmBroker') || {}).value ? $('#nmBroker').value.trim() : '' })); }], ['Cancel', null]]); };
   }
 };
+
+/* ==========================================================================
+   Section 15: Long-term content — Hard & Mythic+ expeditions, the Endless
+   Spire, hunt marks, daily/weekly challenges, Starmarks & shop, gear
+   upgrades, mastery levels, achievements & titles, pets & mount colours,
+   and the Adventure Log window that ties it all together.
+   ========================================================================== */
+ITEMS.aether_shard = { name: 'Aether Shard', type: 'mat', icon: ['crystal', '#7fd0ff'], desc: 'Crystallized ley energy. Used to upgrade equipment (Adventure Log → Shop).', price: 0, stack: 999 };
+function eg() { const S = G.save; if (!S.eg) S.eg = {}; const E = S.eg; for (const [k, v] of Object.entries({ marks: 0, stats: {}, ach: {}, mastery: { lvl: 0, xp: 0 }, pets: [], pet: null, mounts: ['sunfox'], titles: [], hunt: {}, mythic: {}, hard: {}, spireBest: 0, chal: null, lastGold: null })) if (E[k] == null) E[k] = typeof v === 'object' && v !== null ? JSON.parse(JSON.stringify(v)) : v; return E; }
+const stat = (k, n = 1) => { const s = eg().stats; s[k] = (s[k] || 0) + n; };
+const st = k => (eg().stats[k] || 0);
+function addMarks(n, why) { eg().marks += n; UI.log(`You receive <b style="color:#9fe0ff">✦ ${n} Starmark${n === 1 ? '' : 's'}</b>${why ? ' (' + why + ')' : ''}.`, 'loot'); }
+
+/* ---------------- mastery: endless progression after level 30 ---------------- */
+const masteryNeed = l => 40000 + l * 2500;
+const _gx = gainXP; gainXP = function (n, why) {
+  const S = G.save, J = S.jobs[S.job]; if (J.lvl < MAX_LVL) return _gx(n, why);
+  n = Math.round(n); if (n <= 0) return; const M = eg().mastery; M.xp += n; UI.log(`You gain ${fmt(n)} mastery experience${why ? ' (' + why + ')' : ''}.`, 'sys');
+  while (M.xp >= masteryNeed(M.lvl)) { M.xp -= masteryNeed(M.lvl); M.lvl++; G.player.recalc(); UI.toast('Mastery Up!', `Mastery ${M.lvl} · +${(M.lvl * .5).toFixed(1)}% power and vitality`); Sound.sfx.level(); fxPillar(G.player.pos, 0x9fe0ff, 10, 1.6); if (M.lvl % 5 === 0) addMarks(10, 'mastery milestone'); }
+};
+const _recalc = Ent.prototype.recalc; Ent.prototype.recalc = function () { _recalc.call(this); if (this === G.player && G.save && G.save.eg && G.save.eg.mastery.lvl) { const f = 1 + G.save.eg.mastery.lvl * .005; this.ap = Math.round(this.ap * f); this.mhp = Math.round(this.mhp * f); if (this.hp > this.mhp) this.hp = this.mhp; } };
+const _hud = UI.updateHUD.bind(UI); UI.updateHUD = function (dt) {
+  _hud(dt); const S = G.save, J = S.jobs[S.job], E = eg();
+  if (J.lvl >= MAX_LVL) { const M = E.mastery; $('#xpbar i').style.width = (M.xp / masteryNeed(M.lvl) * 100) + '%'; $('#xpbar i').style.background = 'linear-gradient(90deg,#6fb4ff,#c7e4ff)'; $('#xpbar').title = `Mastery ${M.lvl} · ${fmt(M.xp)} / ${fmt(masteryNeed(M.lvl))}`; UI.set('#jobLabel', `${JOBS[S.job].name} <span style="color:#fff">Lv${G.player.lvl}</span> <span style="color:#9fe0ff">★${M.lvl}</span>`, 'innerHTML'); }
+  else $('#xpbar i').style.background = '';
+  UI.set('#gold', `◈ ${fmt(S.gold)} gold <span style="color:#9fe0ff;margin-left:8px">✦ ${fmt(E.marks)}</span>`, 'innerHTML');
+};
+
+/* ---------------- gear upgrades (+1 … +20) ---------------- */
+const upName = it => it && it.up ? ` +${it.up}` : '';
+const _tip = UI.tipItem.bind(UI); UI.tipItem = function (it, ev) { _tip(it, ev); if (it && it.up) { const t = $('#tip .tn'); if (t) t.innerHTML += ` <span style="color:#9fe0ff">+${it.up}</span>`; const d = $('#tip'); d.insertAdjacentHTML('beforeend', `<div style="color:#9fe0ff;font-size:12px;margin-top:3px">Upgraded +${it.up}: +${it.up * 6}% stats</div>`); } };
+const _rinv2 = UI.renderInv; UI.renderInv = function () { _rinv2.call(UI); const W = UI.wins.inv; if (!W) return; W.body.querySelectorAll('.cell[data-i]').forEach(c => { const it = G.save.inv[+c.dataset.i]; if (it && it.up) c.insertAdjacentHTML('beforeend', `<span class="qty" style="color:#9fe0ff;left:2px;right:auto">+${it.up}</span>`); }); };
+function upgradeCost(up) { return { marks: 4 + up * 4, shards: 1 + Math.floor(up * 1.5) }; }
+function upgradeGear(slot) {
+  const S = G.save, E = eg(); const it = slot === 'weapon' ? S.weapons[S.job] : S.gear[slot]; if (!it) return UI.err('Nothing equipped in that slot.');
+  const up = it.up || 0; if (up >= 20) return UI.err('That item is already +20, the maximum.'); const c = upgradeCost(up);
+  if (E.marks < c.marks) return UI.err(`You need ${c.marks} Starmarks.`); if (countItem('aether_shard') < c.shards) return UI.err(`You need ${c.shards} Aether Shards — earned from Hard/Mythic expeditions, the Endless Spire and hunt marks.`);
+  E.marks -= c.marks; removeItem('aether_shard', c.shards); it.up = up + 1; G.player.recalc(); stat('upgrades'); if (it.up > st('bestUpgrade')) eg().stats.bestUpgrade = it.up;
+  UI.toast('Upgrade Successful', `${ITEMS[it.id].name} +${it.up}`); Sound.sfx.quest(); fxPillar(G.player.pos, 0x7fd0ff, 6, 1); UI.dirtyChar = true; saveGame(true);
+}
+
+/* ---------------- expedition difficulties ---------------- */
+function diffFor(mode, n) {
+  if (mode === 'hard') return { mode, label: 'Hard', hp: 1.8, ap: 1.55, up: 3 };
+  if (mode === 'mythic') return { mode, lvl: n, label: `Mythic +${n}`, hp: 2.2 * (1 + .12 * n), ap: 1.75 * (1 + .065 * n), up: Math.min(20, 3 + Math.ceil(n / 2)) };
+  return { mode: 'normal', hp: 1, ap: 1, up: 0 };
+}
+const _dbl = dropBossLoot; dropBossLoot = function (final) {
+  const before = G.save.inv.length; _dbl(final); const I = G.inst; const up = I && I.diff ? I.diff.up || 0 : 0;
+  if (up) for (let i = before; i < G.save.inv.length; i++) { const it = G.save.inv[i]; if (ITEMS[it.id] && ITEMS[it.id].type === 'gear') { it.up = up; UI.log(`<span style="color:#9fe0ff">It's already upgraded: +${up}!</span>`, 'loot'); } }
+  if (I && I.diff && I.diff.mode !== 'normal') addItem('aether_shard', final ? 2 + Math.floor((I.diff.lvl || 0) / 2) : 1);
+};
+const _ci = completeInstance; completeInstance = function () {
+  const I = G.inst; if (!I || I.complete) return;
+  if (I.def.spire) return spireComplete();
+  _ci(); const E = eg(), d = I.diff || { mode: 'normal' };
+  stat('expeditions'); chalEvent('exped', { key: I.key, mode: d.mode });
+  if (d.mode === 'normal') addMarks(3, 'expedition');
+  if (d.mode === 'hard') { E.hard[I.key] = (E.hard[I.key] || 0) + 1; addMarks(10, 'Hard expedition'); }
+  if (d.mode === 'mythic') { const best = E.mythic[I.key] || 0; if (d.lvl > best) { E.mythic[I.key] = d.lvl; UI.toast('New Mythic Record', `${I.def.name} +${d.lvl}`); } addMarks(12 + d.lvl * 2, `Mythic +${d.lvl}`); }
+};
+/* ---------------- the Endless Spire ---------------- */
+const SPIRE_TRASH = ['ghoul', 'gravebat', 'rootling', 'drowned', 'reefcrab', 'brine', 'imp', 'slaggolem', 'salamander'];
+const SPIRE_BOSS = ['rootmaw', 'barrowking', 'siren', 'captain', 'furnace', 'wyrm'];
+function spireDef(n) {
+  const r = mulberry(n * 7919 + 13); const themes = [DUNGEONS.barrow, DUNGEONS.lighthouse, DUNGEONS.vault, DUNGEONS.trial]; const boss = n % 5 === 0;
+  const cnt = Math.min(6, 3 + Math.floor(n / 8)); const pack = Array.from({ length: cnt }, () => SPIRE_TRASH[Math.floor(r() * SPIRE_TRASH.length)]);
+  return { name: `The Endless Spire — Floor ${n}`, lvl: 30, size: 4, loot: n >= 25 ? 'tr30' : 'd28', theme: themes[Math.floor((n - 1) / 5) % 4].theme, music: boss ? 'boss' : 'dungeon', rooms: [boss ? SPIRE_BOSS[Math.floor(r() * SPIRE_BOSS.length)] : pack], spire: n, desc: '' };
+}
+const spireDiff = n => ({ mode: 'spire', lvl: n, label: `Floor ${n}`, hp: 1 + .1 * n, ap: 1 + .045 * n, up: Math.min(20, Math.floor(n / 5)) });
+function enterSpire(n) { if (G.save.jobs[G.save.job].lvl < 30) return UI.err('The Endless Spire opens at level 30.'); UI.closeAll(); enterInstance('spire', { def: spireDef(n), diff: spireDiff(n) }); }
+function spireComplete() {
+  const I = G.inst, n = I.def.spire, E = eg(); I.complete = true; G.save.cleared.spire = (G.save.cleared.spire || 0) + 1;
+  const marks = 2 + Math.floor(n / 3); addMarks(marks, `Spire floor ${n}`); if (n % 5 === 0) { addItem('aether_shard', 1 + Math.floor(n / 10)); if (Math.random() < .5) dropBossLoot(false); }
+  stat('spireFloors'); chalEvent('spire', { n }); if (n > E.spireBest) { E.spireBest = n; UI.toast('New Spire Record', `Floor ${n}`); } else UI.toast(`Floor ${n} cleared`, '');
+  gainXP(xpNeed(Math.min(29, G.save.jobs[G.save.job].lvl)) * .05, 'spire'); Sound.sfx.quest(); saveGame(true);
+  setTimeout(() => UI.popup(`Floor ${n} cleared!`, `Best: floor ${E.spireBest}. Each floor is tougher, with a boss every 5 floors.`, [[`Climb to floor ${n + 1}`, () => spireNext(n + 1)], ['Leave the Spire', leaveInstance]]), 1500);
+}
+function spireNext(n) {
+  const P = G.player, I = G.inst; if (!I) return; UI.fade(true);
+  setTimeout(() => {
+    for (const e of G.ents.slice()) if (e.realm === 'inst' && e !== P) e.remove(); clearTele(); for (const m of MARKS) R.scene.remove(m.g); MARKS.length = 0;
+    R.inst.remove(P.rig.root); R.world.add(P.rig.root); G.realm = 'world'; R.scene = R.world; P.realm = 'world'; P.lvl = G.save.jobs[G.save.job].lvl; if (P.dead) revive(P, 1);
+    const prev = I.prevPos; G.inst = null; enterInstance('spire', { def: spireDef(n), diff: spireDiff(n), prevPos: prev });
+  }, 450);
+}
+
+/* ---------------- hunt marks: named elites on real-time timers ---------------- */
+const HUNTS = [
+  { id: 'bramblefang', rank: 'B', base: 'thornwolf', name: 'Bramblefang', lvl: 9, elite: 4, col: '#8a2a2a', scale: 1.5, x: -110, z: 205, respawn: 6 },
+  { id: 'mossmaw', rank: 'A', base: 'mossback', name: 'Old Mossmaw', lvl: 11, elite: 9, col: '#2f5a2a', scale: 2.2, x: -300, z: -120, respawn: 20 },
+  { id: 'sylvantyrant', rank: 'S', base: 'glowcap', name: 'The Sylvan Tyrant', lvl: 13, elite: 18, col: '#7a2a8a', scale: 3, x: -440, z: 175, respawn: 60, skill: { n: 'Tyrant\'s Spores', t: 'circle', at: 'self', r: 10, cast: 3, pot: 320, every: 9 } },
+  { id: 'pinchjaw', rank: 'B', base: 'shorecrab', name: 'Pinchjaw', lvl: 18, elite: 4, col: '#e0402a', scale: 1.7, x: 350, z: 95, respawn: 6 },
+  { id: 'galecrest', rank: 'A', base: 'harpy', name: 'Galecrest', lvl: 20, elite: 9, col: '#8ab0ff', scale: 1.8, x: 35, z: 125, respawn: 20 },
+  { id: 'leviathan', rank: 'S', base: 'lurker', name: 'Leviathan Spawn', lvl: 23, elite: 18, col: '#1a5aa8', scale: 3.4, x: 430, z: -45, respawn: 60, skill: { n: 'Crushing Tide', t: 'circle', at: 'self', r: 11, cast: 3, pot: 340, every: 9 } },
+  { id: 'sunsting', rank: 'B', base: 'scorpid', name: 'Sunsting', lvl: 27, elite: 4, col: '#ffcf4a', scale: 1.6, x: -60, z: -425, respawn: 6 },
+  { id: 'magmaheart', rank: 'A', base: 'golem', name: 'Magmaheart', lvl: 29, elite: 9, col: '#c8401a', scale: 2, x: 300, z: -335, respawn: 20 },
+  { id: 'ashcrown', rank: 'S', base: 'drake', name: 'Ashcrown Wyrmling', lvl: 32, elite: 18, col: '#3a2020', scale: 2.6, x: -335, z: -470, respawn: 60, skill: { n: 'Ashfall Breath', t: 'cone', r: 14, ang: 90, cast: 3, pot: 380, every: 8 } },
+];
+const RANK_COL = { B: '#7fd0ff', A: '#ffcf5e', S: '#ff6a8a' };
+const markEnts = {};
+function huntTick() {
+  if (!G.started) return; const E = eg(), now = Date.now();
+  for (const h of HUNTS) {
+    const e = markEnts[h.id];
+    if (e && (e.dead || e.removed)) { if (!E.hunt[h.id] || E.hunt[h.id] < now) E.hunt[h.id] = now + h.respawn * 60000; if (e.removed) delete markEnts[h.id]; continue; }
+    if (e || (E.hunt[h.id] || 0) > now) continue;
+    const base = MONSTERS[h.base]; const bs = base.skill || { n: 'Rend', t: 'circle', at: 'self', r: 6, cast: 2.5, pot: 220, every: 12 };
+    const def = Object.assign({}, base, { name: h.name, col: h.col, scale: h.scale, lvl: [h.lvl, h.lvl], elite: h.elite, aggro: 1, drops: [], mark: h.rank, skill: h.skill || Object.assign({}, bs, { pot: Math.round(bs.pot * 1.4), every: bs.every * .8, r: (bs.r || 6) * 1.3 }) });
+    const m = new Ent({ kind: 'enemy', name: `${h.name}`, lvl: h.lvl, team: 'foe', def, rig: makeMonster(def), x: h.x, z: h.z, realm: 'world' });
+    m.key = h.base; m.markId = h.id; m.isAdd = 1; m.respawn = false; markEnts[h.id] = m;
+    if (h.rank !== 'B' && G.realm === 'world' && zoneAt(h.x, h.z) === zoneAt(G.player.pos.x, G.player.pos.z)) { UI.log(`<b style="color:${RANK_COL[h.rank]}">Hunt mark sighted:</b> rank ${h.rank} — ${esc(h.name)} roams ${esc(ZONES[zoneAt(h.x, h.z)].name)}!`, 'sys'); Sound.sfx.alert(); }
+  }
+}
+/* ---------------- pets & mount colours ---------------- */
+const PETS = [
+  { id: 'puddle', name: 'Pocket Puddling', model: 'slime', col: '#7fd36b', src: 'Hunt Bramblefang (rank B)' },
+  { id: 'tidedrop', name: 'Tidedrop', model: 'slime', col: '#3a8fd0', src: 'Hunt Leviathan Spawn (rank S)' },
+  { id: 'glowling', name: 'Glowling', model: 'mushroom', col: '#e0608a', src: 'Starmark Shop' },
+  { id: 'mossling', name: 'Mossling', model: 'beetle', col: '#4a6b3a', src: 'Hunt Old Mossmaw (rank A)' },
+  { id: 'wispling', name: 'Wispling', model: 'wisp', col: '#a070ff', src: 'Achievement: Slayer (2,000 kills)' },
+  { id: 'kit', name: 'Fox Kit', model: 'fox', col: '#e8823a', src: 'Starmark Shop' },
+  { id: 'crabby', name: 'Crabby', model: 'crab', col: '#d0603c', src: 'Hunt Pinchjaw (rank B)' },
+  { id: 'chick', name: 'Harpy Chick', model: 'bird', col: '#d8d0c0', src: 'Hunt Galecrest (rank A)' },
+  { id: 'stinger', name: 'Little Stinger', model: 'scorpion', col: '#c8a05a', src: 'Hunt Sunsting (rank B)' },
+  { id: 'golemite', name: 'Golemite', model: 'golem', col: '#7a4a3a', src: 'Endless Spire floor 50' },
+  { id: 'drakeling', name: 'Drakeling', model: 'drake', col: '#6a5a5a', src: 'Hunt Ashcrown Wyrmling (rank S)' },
+  { id: 'magmite', name: 'Magmite', model: 'golem', col: '#c8401a', src: 'Hunt Magmaheart (rank A)' },
+  { id: 'sprout', name: 'Tyrant Sprout', model: 'mushroom', col: '#7a2a8a', src: 'Hunt The Sylvan Tyrant (rank S)' },
+  { id: 'starshard', name: 'Starshard', model: 'crystal', col: '#9cc8ff', src: 'Achievement: Mythic +15' },
+];
+const HUNT_PET = { bramblefang: 'puddle', leviathan: 'tidedrop', mossmaw: 'mossling', pinchjaw: 'crabby', galecrest: 'chick', sunsting: 'stinger', ashcrown: 'drakeling', magmaheart: 'magmite', sylvantyrant: 'sprout' };
+const MOUNTS = { sunfox: ['Sunfox', null, 'Starting mount'], frostfox: ['Frostfox', '#cfe8ff', 'Starmark Shop'], verdantfox: ['Verdant Fox', '#7fd36b', 'Starmark Shop'], shadowfox: ['Shadowfox', '#3a3550', 'Achievement: 100 gold-medal rifts'], emberfox: ['Emberfox', '#ff7a3a', 'Achievement: 200 hunts'], royalfox: ['Royal Fox', '#b07be6', 'Endless Spire floor 75'], goldenfox: ['Golden Fox', '#ffd35e', 'Achievement: Mastery 50'], starfox: ['Starlight Fox', '#9cc8ff', 'Finish the main story'] };
+function grantPet(id) { const E = eg(); if (E.pets.includes(id)) return false; E.pets.push(id); const p = PETS.find(x => x.id === id); UI.toast('New Companion!', p.name); UI.log(`New companion: <b>${esc(p.name)}</b> — summon it from the Adventure Log (Y) → Collection.`, 'loot'); Sound.sfx.quest(); return true; }
+function grantMount(id) { const E = eg(); if (E.mounts.includes(id)) return false; E.mounts.push(id); UI.toast('New Mount Colour!', MOUNTS[id][0]); UI.log(`New mount: <b>${esc(MOUNTS[id][0])}</b> — choose it in the Adventure Log (Y) → Collection.`, 'loot'); Sound.sfx.quest(); return true; }
+let PET = null;
+function petTick(dt) {
+  const E = eg(), P = G.player; const want = E.pet && G.realm === 'world' && !P.dead;
+  if (!want || (PET && PET.id !== E.pet)) { if (PET) { R.world.remove(PET.rig.root); PET = null; } if (!want) return; }
+  if (!PET) { const p = PETS.find(x => x.id === E.pet); if (!p) return; const rig = p.model === 'fox' && ASSETS.ok ? makeFox(p.col, .006, .4) : makeMonster({ model: p.model, col: p.col, scale: .35 }); R.world.add(rig.root); PET = { id: p.id, rig, pos: P.pos.clone(), rot: 0, st: { s: 'idle', at: 0 } }; }
+  const side = Math.sin(P.rot + 2.2), fwd = Math.cos(P.rot + 2.2); const tx = P.pos.x + side * 1.6, tz = P.pos.z + fwd * 1.6; const d = Math.hypot(tx - PET.pos.x, tz - PET.pos.z);
+  if (d > 30) PET.pos.set(tx, 0, tz); if (d > .4) { const sp = Math.min(d, (d > 6 ? 12 : 6.5) * dt); PET.pos.x += (tx - PET.pos.x) / d * sp; PET.pos.z += (tz - PET.pos.z) / d * sp; PET.rot += angDiff(PET.rot, Math.atan2(tx - PET.pos.x, tz - PET.pos.z)) * Math.min(1, dt * 8); PET.st.s = d > 6 ? 'run' : 'move'; } else PET.st.s = 'idle';
+  PET.pos.y = ground(PET.pos.x, PET.pos.z); PET.rig.root.position.copy(PET.pos); PET.rig.root.rotation.y = PET.rot; PET.rig.root.visible = !P.mounted || true; animate(PET.rig, PET.st, G.t, dt);
+}
+
+/* ---------------- daily & weekly challenges ---------------- */
+const pad2 = n => String(n).padStart(2, '0');
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+function weekKey(d = new Date()) { const t = new Date(d); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return 'W' + dayKey(t); }
+const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+function chalSpawnFor(L, r) { const ok = SPAWNS.filter(s => { const m = MONSTERS[s.mob]; return m.lvl[0] <= L + 2 && m.lvl[1] >= L - 4; }); const pool = ok.length ? ok : SPAWNS; return pool[Math.floor(r() * pool.length)].mob; }
+function genChallenges(weekly) {
+  const S = G.save, L = S.jobs[S.job].lvl; const r = mulberry(hashStr((weekly ? weekKey() : dayKey()) + '|' + (S.netId || S.name)));
+  const T = [];
+  if (!weekly) {
+    const mob = chalSpawnFor(L, r); T.push({ type: 'kill', target: mob, n: 12 + Math.floor(r() * 10), desc: `Defeat ${MONSTERS[mob].name}s` });
+    T.push({ type: 'gather', n: 6 + Math.floor(r() * 5), desc: 'Gather from plants, ore or driftwood' });
+    T.push({ type: 'killany', n: 40 + Math.floor(r() * 30), desc: 'Defeat any enemies' });
+    if (L >= 5) T.push({ type: 'rift', n: 1, desc: 'Help seal a rift' });
+    if (L >= 6) T.push({ type: 'hunt', n: 1, desc: 'Defeat any hunt mark' });
+    if (L >= 12) T.push({ type: 'exped', n: 1, desc: 'Complete any expedition' });
+    if (S.craft.lvl >= 1) T.push({ type: 'craft', n: 2 + Math.floor(r() * 3), desc: 'Craft items at an Artisan\'s Bench' });
+  } else {
+    T.push({ type: 'killany', n: 300, desc: 'Defeat any enemies' }); T.push({ type: 'gather', n: 40, desc: 'Gather from any nodes' }); T.push({ type: 'rift', n: 5, desc: 'Help seal rifts' }); T.push({ type: 'craft', n: 12, desc: 'Craft items' });
+    if (L >= 6) T.push({ type: 'hunt', n: 6, desc: 'Defeat hunt marks' }); if (L >= 12) T.push({ type: 'exped', n: 4, desc: 'Complete expeditions' }); if (L >= 13) T.push({ type: 'huntS', n: 1, desc: 'Defeat a rank S hunt mark' });
+    if (L >= 30) { T.push({ type: 'hard', n: 3, desc: 'Complete Hard or Mythic expeditions' }); T.push({ type: 'spire', n: 10, desc: 'Clear Endless Spire floors' }); }
+  }
+  const out = []; while (out.length < 3 && T.length) out.push(T.splice(Math.floor(r() * T.length), 1)[0]);
+  return out.map((c, i) => Object.assign(c, { id: (weekly ? 'w' : 'd') + i, prog: 0, done: false }));
+}
+function chalCheck() {
+  const E = eg(); if (!E.chal) E.chal = {};
+  if (E.chal.day !== dayKey()) { E.chal.day = dayKey(); E.chal.d = genChallenges(false); E.chal.dBonus = false; UI.dirtyLog = true; }
+  if (E.chal.week !== weekKey()) { E.chal.week = weekKey(); E.chal.w = genChallenges(true); UI.dirtyLog = true; }
+}
+function chalEvent(type, data = {}, n = 1) {
+  if (!G.save) return; chalCheck(); const E = eg();
+  for (const [list, weekly] of [[E.chal.d, false], [E.chal.w, true]]) for (const c of list) {
+    if (c.done) continue; let hit = false;
+    if (c.type === type && (type !== 'kill' || data.key === c.target)) hit = true;
+    if (c.type === 'killany' && type === 'kill') hit = true;
+    if (c.type === 'hard' && type === 'exped' && data.mode && data.mode !== 'normal') hit = true;
+    if (c.type === 'huntS' && type === 'hunt' && data.rank === 'S') hit = true;
+    if (!hit) continue; c.prog = Math.min(c.n, c.prog + n); UI.dirtyLog = UI.dirtyQuests = true;
+    if (c.prog >= c.n) { c.done = true; const L = G.save.jobs[G.save.job].lvl;
+      const marks = weekly ? 25 : 6; addMarks(marks, weekly ? 'weekly challenge' : 'daily challenge'); gainXP(xpNeed(Math.min(29, L)) * (weekly ? .5 : .15), 'challenge'); G.save.gold += weekly ? 500 + L * 40 : 100 + L * 10; if (weekly) addItem('aether_shard', 5);
+      stat(weekly ? 'weeklies' : 'dailies'); UI.toast(weekly ? 'Weekly Challenge Complete!' : 'Daily Challenge Complete!', c.desc); Sound.sfx.quest();
+      if (!weekly && E.chal.d.every(x => x.done) && !E.chal.dBonus) { E.chal.dBonus = true; addMarks(8, 'all daily challenges'); UI.toast('All Dailies Complete!', '+8 Starmarks'); } }
+  }
+}
+/* ---------------- event hooks ---------------- */
+const _oek = onEnemyKilled; onEnemyKilled = function (e) {
+  _oek(e); stat('kills'); if (e.key) stat('k_' + e.key); chalEvent('kill', { key: e.key });
+  if (typeof NET !== 'undefined' && NET.party && NET.party.members.length > 1) stat('partyKills');
+  if (e.markId) { const h = HUNTS.find(x => x.id === e.markId); eg().hunt[h.id] = Date.now() + h.respawn * 60000; stat('hunts'); stat('hunt_' + h.rank); chalEvent('hunt', { rank: h.rank });
+    const R_ = { B: [3, 0, .06], A: [8, 1, .12], S: [20, 3, .3] }[h.rank]; addMarks(R_[0], `rank ${h.rank} hunt`); if (R_[1]) addItem('aether_shard', R_[1]); G.save.gold += h.lvl * (h.rank === 'S' ? 120 : h.rank === 'A' ? 50 : 20);
+    UI.toast(`Hunt Complete: ${h.name}`, `Rank ${h.rank}`); if (Math.random() < R_[2] && HUNT_PET[h.id]) grantPet(HUNT_PET[h.id]); }
+};
+const _fg = finishGather; finishGather = function () { _fg(); stat('nodes'); chalEvent('gather'); };
+const _cf = craftFinish; craftFinish = function (ok) { _cf(ok); if (ok) { stat('crafts'); chalEvent('craft'); if (G.craft && /High quality/.test(G.craft.log[0] || '')) stat('hq'); } };
+const _er = endRift; endRift = function (success) { const r = G.rift; const pct = r && r.total ? r.contrib / r.total : 0; _er(success); if (success && pct > 0) { stat('rifts'); if (pct >= .25) stat('riftGold'); chalEvent('rift'); addMarks(pct >= .25 ? 3 : 1, 'rift'); } };
+const _opd = onPlayerDeath; onPlayerDeath = function () { stat('deaths'); _opd(); };
+
+/* ---------------- achievements ---------------- */
+const ACH = [];
+const A = (id, name, desc, cur, max, rw = {}) => ACH.push({ id, name, desc, cur, max, rw });
+const jobs30 = () => Object.values(G.save.jobs).filter(j => j.lvl >= 30).length;
+const doneQ = f => Object.keys(G.save.quests.done).filter(id => QUEST[id] && f(QUEST[id])).length;
+[[100, 'Pest Control', 5], [500, 'Monster Hunter', 10, 'the Hunter'], [2000, 'Slayer', 20, 'Slayer', 'wispling'], [10000, 'Legend of the Wilds', 40, 'the Relentless'], [50000, 'Mythslayer', 100, 'Mythslayer']].forEach(([n, name, m, t, pet]) => A('kills' + n, name, `Defeat ${fmt(n)} enemies`, () => Math.max(st('kills'), G.save.kills || 0), n, { marks: m, title: t, pet }));
+for (const k of ['puddling', 'glowcap', 'thornwolf', 'mossback', 'wisp', 'shorecrab', 'harpy', 'brigand', 'lurker', 'scorpid', 'golem', 'drake']) A('bane_' + k, `${MONSTERS[k].name} Bane`, `Defeat 150 ${MONSTERS[k].name}s`, () => st('k_' + k), 150, { marks: 5 });
+A('story', 'Rise of the Hollow Tide', 'Finish the main story', () => qDone('m15') ? 1 : 0, 1, { marks: 30, title: 'Tidebreaker', mount: 'starfox' });
+A('sides', 'Helping Hand', 'Complete every side quest', () => doneQ(q => !q.main), QUESTS.filter(q => !q.main).length, { marks: 15, title: 'the Helpful' });
+for (const k of Object.keys(DUNGEONS)) A('clear_' + k, DUNGEONS[k].name, `Complete ${DUNGEONS[k].name}`, () => G.save.cleared[k] ? 1 : 0, 1, { marks: 5 });
+for (const k of Object.keys(DUNGEONS)) A('hard_' + k, `${DUNGEONS[k].name} (Hard)`, `Complete ${DUNGEONS[k].name} on Hard`, () => eg().hard[k] ? 1 : 0, 1, { marks: 10 });
+A('hard_all', 'Unyielding', 'Complete every expedition on Hard', () => Object.keys(DUNGEONS).filter(k => eg().hard[k]).length, 4, { marks: 25, title: 'the Unyielding' });
+[[5, 'Into the Mythic'], [10, 'Mythic Delver', 'Mythic Delver'], [15, 'Starshard', null, 'starshard'], [20, 'Abyss Walker', 'Abyss Walker'], [30, 'Eternal', 'the Eternal'], [50, 'Unbroken', 'the Unbroken']].forEach(([n, name, t, pet]) => A('mythic' + n, name, `Complete any expedition on Mythic +${n}`, () => Math.max(0, ...Object.values(eg().mythic)), n, { marks: n * 2, title: t, pet }));
+[[10, 'First Steps Up'], [25, 'Spire Climber', 'Spire Climber'], [50, 'Skyward', 'Skyward', 'golemite'], [75, 'Royal Ascent', null, null, 'royalfox'], [100, 'Heaven-Piercer', 'Heaven-Piercer'], [150, 'Beyond the Clouds', 'the Ascended']].forEach(([n, name, t, pet, mount]) => A('spire' + n, name, `Reach Endless Spire floor ${n}`, () => eg().spireBest, n, { marks: n, title: t, pet, mount }));
+A('huntB', 'Bounty Begins', 'Defeat a rank B hunt mark', () => st('hunt_B'), 1, { marks: 3 }); A('huntA', 'Trophy Hunter', 'Defeat a rank A hunt mark', () => st('hunt_A'), 1, { marks: 6 }); A('huntS', 'Apex Predator', 'Defeat a rank S hunt mark', () => st('hunt_S'), 1, { marks: 12, title: 'Apex Predator' });
+[[10, 'Mark Hunter'], [50, 'Seasoned Hunter', 'Mark Hunter'], [200, 'Huntmaster', 'the Huntmaster', 'emberfox']].forEach(([n, name, t, mount]) => A('hunts' + n, name, `Defeat ${n} hunt marks`, () => st('hunts'), n, { marks: n / 2 | 0, title: t, mount }));
+[[10, 'Rift Responder'], [50, 'Rift Warden']].forEach(([n, name]) => A('rifts' + n, name, `Help seal ${n} rifts`, () => st('rifts'), n, { marks: n / 2 | 0 }));
+[[25, 'Riftsealer', 'Riftsealer'], [100, 'Rift Breaker', 'the Riftbreaker', 'shadowfox']].forEach(([n, name, t, mount]) => A('riftg' + n, name, `Earn ${n} gold medals in rifts`, () => st('riftGold'), n, { marks: n / 2 | 0, title: t, mount }));
+A('jobs1', 'Seasoned', 'Reach level 30 with any job', jobs30, 1, { marks: 10, title: 'the Seasoned' }); A('jobs3', 'Versatile', 'Reach level 30 with three jobs', jobs30, 3, { marks: 20, title: 'the Versatile' }); A('jobs7', 'Jack of All Jobs', 'Reach level 30 with all seven jobs', jobs30, 7, { marks: 60, title: 'Jack of All Jobs' });
+for (const j in JOBS) A('job_' + j, `Master ${JOBS[j].name}`, `Reach level 30 as a ${JOBS[j].name}`, () => G.save.jobs[j].lvl, 30, { marks: 10, title: `Master ${JOBS[j].name}` });
+[[10, 'Mastery I'], [25, 'Mastery II', 'Mastered'], [50, 'Mastery III', null, 'goldenfox'], [100, 'Grandmaster', 'Grandmaster'], [200, 'Paragon', 'Paragon']].forEach(([n, name, t, mount]) => A('mastery' + n, name, `Reach Mastery ${n}`, () => eg().mastery.lvl, n, { marks: n / 2 | 0, title: t, mount }));
+A('craft30', 'Master Artisan', 'Reach Artisan level 30', () => G.save.craft.lvl, 30, { marks: 20, title: 'Master Artisan' }); A('crafts100', 'Busy Hands', 'Craft 100 items', () => st('crafts'), 100, { marks: 10 }); A('crafts500', 'Workshop Legend', 'Craft 500 items', () => st('crafts'), 500, { marks: 25 }); A('hq50', 'Perfectionist', 'Craft 50 high-quality items', () => st('hq'), 50, { marks: 15, title: 'the Perfectionist' });
+A('gather30', 'Master Forager', 'Reach Forager level 30', () => G.save.gather.lvl, 30, { marks: 20, title: 'Master Forager' }); A('nodes300', 'Green Thumb', 'Gather 300 times', () => st('nodes'), 300, { marks: 10 }); A('nodes1000', 'Earth Shaper', 'Gather 1,000 times', () => st('nodes'), 1000, { marks: 25 });
+[[10000, 'Comfortable'], [100000, 'Wealthy', 'the Wealthy'], [1000000, 'Tycoon', 'Tycoon']].forEach(([n, name, t]) => A('gold' + n, name, `Earn ${fmt(n)} gold`, () => st('goldEarned'), n, { marks: Math.round(Math.log10(n) * 4), title: t }));
+[[10, 'Dutiful'], [50, 'Devoted', 'the Devoted'], [200, 'Unwavering', 'the Unwavering']].forEach(([n, name, t]) => A('dailies' + n, name, `Complete ${n} daily challenges`, () => st('dailies'), n, { marks: n / 2 | 0, title: t }));
+[[5, 'Week Warrior'], [25, 'Season Veteran', 'the Veteran'], [100, 'Ageless', 'the Ageless']].forEach(([n, name, t]) => A('weeklies' + n, name, `Complete ${n} weekly challenges`, () => st('weeklies'), n, { marks: n, title: t }));
+A('pets5', 'Menagerie', 'Collect 5 companions', () => eg().pets.length, 5, { marks: 10 }); A('petsAll', 'Beast Friend', 'Collect every companion', () => eg().pets.length, PETS.length, { marks: 50, title: 'Beast Friend' }); A('mountsAll', 'Fox Whisperer', 'Collect every mount colour', () => eg().mounts.length, Object.keys(MOUNTS).length, { marks: 50, title: 'Fox Whisperer' });
+A('friend1', 'Friendly', 'Make a friend online', () => (G.save.netFriends || []).length || (typeof NET !== 'undefined' ? NET.friends.length : 0), 1, { marks: 5, title: 'the Friendly' }); A('friend10', 'Popular', 'Have 10 friends', () => Math.max((G.save.netFriends || []).length, typeof NET !== 'undefined' ? NET.friends.length : 0), 10, { marks: 15, title: 'the Popular' });
+A('party100', 'Team Player', 'Defeat 100 enemies while in a party', () => st('partyKills'), 100, { marks: 10, title: 'Team Player' });
+A('up5', 'Honed', 'Upgrade any equipment to +5', () => st('bestUpgrade'), 5, { marks: 5 }); A('up10', 'Tempered', 'Upgrade any equipment to +10', () => st('bestUpgrade'), 10, { marks: 15, title: 'the Tempered' }); A('up20', 'Perfected', 'Upgrade any equipment to +20', () => st('bestUpgrade'), 20, { marks: 40, title: 'the Perfected' });
+A('deaths10', 'Undaunted', 'Fall in battle 10 times and keep going', () => st('deaths'), 10, { marks: 3, title: 'the Undaunted' });
+function achTick() {
+  const E = eg(); let any = false;
+  for (const a of ACH) { if (E.ach[a.id]) continue; let c = 0; try { c = a.cur(); } catch (e) { } if (c < a.max) continue;
+    E.ach[a.id] = Date.now(); any = true; UI.toast('Achievement Unlocked!', a.name); Sound.sfx.level();
+    const rw = a.rw; if (rw.marks) addMarks(rw.marks, 'achievement'); if (rw.title && !E.titles.includes(rw.title)) { E.titles.push(rw.title); UI.log(`New title: <b>${esc(rw.title)}</b> — set it in the Adventure Log (Y) → Collection.`, 'loot'); } if (rw.pet) grantPet(rw.pet); if (rw.mount) grantMount(rw.mount); }
+  if (any) { UI.dirtyLog = true; saveGame(true); }
+}
+
+/* ---------------- Starmark shop ---------------- */
+const SHOP = [
+  { id: 'shard', name: 'Aether Shard', cost: 6, desc: 'Used to upgrade equipment.', buy: () => addItem('aether_shard', 1) },
+  { id: 'shard10', name: 'Aether Shard ×10', cost: 55, desc: 'A bundle of shards.', buy: () => addItem('aether_shard', 10) },
+  { id: 'gpot', name: 'Greater Potion ×5', cost: 4, desc: 'Restores 60% HP.', buy: () => addItem('gpotion', 5) },
+  { id: 'cache', name: 'Tidebreaker Cache', cost: 60, desc: 'A random Tidebreaker (item level 40) equipment piece for your current job.', lvl: 30, buy: () => { const s = Math.random() < .3 ? 'w_' + G.save.job : pick(SLOTS.filter(x => x !== 'weapon')); addItem(`tr30_${s}`, 1); } },
+  { id: 'pet_glowling', name: 'Companion: Glowling', cost: 50, desc: 'A cheerful mushroom friend.', own: () => eg().pets.includes('glowling'), buy: () => grantPet('glowling') },
+  { id: 'pet_kit', name: 'Companion: Fox Kit', cost: 80, desc: 'A tiny fox that follows you everywhere.', own: () => eg().pets.includes('kit'), buy: () => grantPet('kit') },
+  { id: 'm_frost', name: 'Mount: Frostfox', cost: 90, desc: 'An icy-white Sunfox.', own: () => eg().mounts.includes('frostfox'), buy: () => grantMount('frostfox') },
+  { id: 'm_verdant', name: 'Mount: Verdant Fox', cost: 90, desc: 'A forest-green Sunfox.', own: () => eg().mounts.includes('verdantfox'), buy: () => grantMount('verdantfox') },
+  { id: 't_gen', name: 'Title: the Generous', cost: 120, desc: 'Show off your generosity.', own: () => eg().titles.includes('the Generous'), buy: () => { eg().titles.push('the Generous'); UI.toast('New Title', 'the Generous'); } },
+];
+
+/* ---------------- Adventure Log window ---------------- */
+UI.logTab = 'overview';
+UI.renderLog = function () {
+  chalCheck(); const W = UI.win('advlog', 'Adventure Log', 600, null, 60); const E = eg(), S = G.save, t = UI.logTab, P = G.player, now = Date.now();
+  const tabs = [['overview', 'Overview'], ['chal', 'Challenges'], ['hunts', 'Hunts'], ['spire', 'Spire'], ['ach', `Achievements (${Object.keys(E.ach).length}/${ACH.length})`], ['coll', 'Collection'], ['shop', 'Starmark Shop']];
+  let h = `<div class="tabs">${tabs.map(([k, n]) => `<span class="tab${k === t ? ' sel' : ''}" data-lt="${k}">${n}</span>`).join('')}</div>`;
+  const bar = (c, m) => `<div class="bar" style="height:5px;margin-top:3px"><i style="width:${Math.min(100, c / m * 100)}%;background:#9fe0ff"></i></div>`;
+  const tfmt = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+  if (t === 'overview') {
+    const L = S.jobs[S.job].lvl; const dDone = E.chal.d.filter(c => c.done).length, wDone = E.chal.w.filter(c => c.done).length;
+    h += `<div class="kv" style="grid-template-columns:1fr auto"><span>Starmarks</span><span style="color:#9fe0ff">✦ ${fmt(E.marks)}</span><span>Aether Shards</span><span>${countItem('aether_shard')}</span><span>Mastery</span><span>${E.mastery.lvl} <span class="minor">(+${(E.mastery.lvl * .5).toFixed(1)}%)</span></span><span>Daily challenges</span><span>${dDone}/3</span><span>Weekly challenges</span><span>${wDone}/3</span><span>Endless Spire best</span><span>Floor ${E.spireBest}</span><span>Best Mythic</span><span>+${Math.max(0, ...Object.values(E.mythic))}</span><span>Achievements</span><span>${Object.keys(E.ach).length} / ${ACH.length}</span><span>Companions · Mounts · Titles</span><span>${E.pets.length}/${PETS.length} · ${E.mounts.length}/${Object.keys(MOUNTS).length} · ${E.titles.length}</span></div>
+      <p class="minor" style="line-height:1.5">${L < 30 ? 'Keep levelling: <b>daily challenges</b>, <b>hunt marks</b> and <b>rifts</b> reward Starmarks at every level. At level 30, <b>Hard</b> and <b>Mythic+</b> expeditions, the <b>Endless Spire</b> and <b>Mastery</b> open up.' : 'Endgame loop: run <b>Mythic+</b> expeditions and climb the <b>Endless Spire</b> for upgraded gear and Aether Shards, hunt rank S marks, finish daily and weekly challenges, and spend Starmarks on upgrades and collectibles. After 30, every bit of experience goes into <b>Mastery</b>, which has no cap.'}</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small gold" data-lt="chal">Challenges</button><button class="btn small" data-lt="hunts">Hunts</button>${L >= 30 ? '<button class="btn small" id="lgSpire">Enter the Spire</button>' : ''}<button class="btn small" data-lt="shop">Shop</button></div>`;
+  } else if (t === 'chal') {
+    const row = (c, w) => `<div class="li${c.done ? ' dis' : ''}"><span style="flex:1"><b>${c.done ? '✔ ' : ''}${esc(c.desc)}</b> <span class="minor">${c.prog}/${c.n}</span>${bar(c.prog, c.n)}</span><span class="minor" style="white-space:nowrap">✦ ${w ? 25 : 6}${w ? ' + 5 shards' : ''}</span></div>`;
+    const nextDay = new Date(); nextDay.setHours(24, 0, 0, 0);
+    h += `<div class="cinzel" style="color:#f1d891">Daily <span class="minor">resets in ${tfmt(nextDay - now)} · finish all three for +8 ✦</span></div><div class="list" style="margin:4px 0 10px">${E.chal.d.map(c => row(c, false)).join('')}</div><div class="cinzel" style="color:#f1d891">Weekly <span class="minor">resets Monday</span></div><div class="list" style="margin-top:4px">${E.chal.w.map(c => row(c, true)).join('')}</div>`;
+  } else if (t === 'hunts') {
+    h += `<p class="minor">Named elites roam each zone and return on real-time timers. B: ✦3 · A: ✦8 + shard · S: ✦20 + 3 shards. Each can drop a rare companion.</p><div class="list">${HUNTS.map(hh => { const e = markEnts[hh.id]; const alive = e && !e.dead && !e.removed; const next = E.hunt[hh.id] || 0; return `<div class="li"><span><b style="color:${RANK_COL[hh.rank]}">[${hh.rank}]</b> <b>${esc(hh.name)}</b> <span class="minor">Lv${hh.lvl} · ${esc(ZONES[zoneAt(hh.x, hh.z)].name)}</span><br><span class="minor">${alive ? '<span style="color:#6dff8e">● Roaming now</span>' : next > now ? 'Returns in ' + tfmt(next - now) : 'Appearing soon'}${HUNT_PET[hh.id] ? ' · drops ' + esc(PETS.find(p => p.id === HUNT_PET[hh.id]).name) + (E.pets.includes(HUNT_PET[hh.id]) ? ' ✔' : '') : ''}</span></span>${alive ? `<button class="btn small gold" data-track="${hh.id}">${S.focusHunt === hh.id ? 'Tracking ✓' : 'Track'}</button>` : ''}</div>`; }).join('')}</div>`;
+  } else if (t === 'spire') {
+    const L = S.jobs[S.job].lvl;
+    h += `<p>The Endless Spire is a tower of randomly generated floors that never ends. Every floor is tougher than the last, there's a boss every 5 floors, and rewards grow as you climb: Starmarks, Aether Shards and upgraded gear.</p><div class="kv" style="grid-template-columns:1fr auto"><span>Best floor</span><span>${E.spireBest}</span><span>Floors cleared (all time)</span><span>${st('spireFloors')}</span></div>
+      ${L >= 30 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><button class="btn gold" data-sp="1">Start at floor 1</button>${E.spireBest >= 6 ? [...new Set([Math.floor(E.spireBest / 5) * 5 - 4, Math.max(1, E.spireBest - 1)])].filter(x => x > 1).map(f => `<button class="btn" data-sp="${f}">Start at floor ${f}</button>`).join('') : ''}</div>` : `<p class="minor">Opens at level 30 (you are ${L}).</p>`}`;
+  } else if (t === 'ach') {
+    const sorted = ACH.slice().sort((a, b) => (!!E.ach[a.id] - !!E.ach[b.id]) || ((b.cur() / b.max) - (a.cur() / a.max)));
+    h += `<div class="list" style="max-height:58vh;overflow:auto">${sorted.map(a => { let c = 0; try { c = a.cur(); } catch (e) { } const done = !!E.ach[a.id]; const rw = [a.rw.marks ? '✦' + a.rw.marks : '', a.rw.title ? 'title "' + esc(a.rw.title) + '"' : '', a.rw.pet ? esc(PETS.find(p => p.id === a.rw.pet).name) : '', a.rw.mount ? esc(MOUNTS[a.rw.mount][0]) : ''].filter(Boolean).join(' · ');
+      return `<div class="li${done ? '' : ''}" style="${done ? 'border-color:#c9a95f' : ''}"><span style="flex:1"><b style="color:${done ? '#ffe7a0' : '#fff'}">${done ? '★ ' : ''}${esc(a.name)}</b> <span class="minor">${esc(a.desc)}</span>${done ? '' : bar(c, a.max)}<span class="minor">${done ? 'Unlocked' : `${fmt(Math.min(c, a.max))} / ${fmt(a.max)}`}${rw ? ' · ' + rw : ''}</span></span></div>`; }).join('')}</div>`;
+  } else if (t === 'coll') {
+    h += `<div class="minor">Title</div><div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 10px"><button class="btn small${!S.title ? ' gold' : ''}" data-title="">None</button>${E.titles.map(x => `<button class="btn small${S.title === x ? ' gold' : ''}" data-title="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="minor">Earn titles from achievements.</span>'}</div>
+      <div class="minor">Companions (${E.pets.length}/${PETS.length})</div><div class="list" style="margin:4px 0 10px">${PETS.map(p => { const own = E.pets.includes(p.id); return `<div class="li${own ? '' : ' dis'}"><span><b>${esc(p.name)}</b> <span class="minor">${own ? '' : esc(p.src)}</span></span>${own ? `<button class="btn small${E.pet === p.id ? ' gold' : ''}" data-pet="${p.id}">${E.pet === p.id ? 'Dismiss' : 'Summon'}</button>` : ''}</div>`; }).join('')}</div>
+      <div class="minor">Mount colours (${E.mounts.length}/${Object.keys(MOUNTS).length})</div><div class="list" style="margin-top:4px">${Object.entries(MOUNTS).map(([k, [n, col, src]]) => { const own = E.mounts.includes(k); const cur = (S.mountCol || null) === col; return `<div class="li${own ? '' : ' dis'}"><span><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${col || '#ffe6a8'};margin-right:6px"></span><b>${esc(n)}</b> <span class="minor">${own ? '' : esc(src)}</span></span>${own ? `<button class="btn small${cur ? ' gold' : ''}" data-mount="${k}">${cur ? 'Riding' : 'Choose'}</button>` : ''}</div>`; }).join('')}</div>`;
+  } else if (t === 'shop') {
+    const eq = SLOTS.map(s => [s, s === 'weapon' ? S.weapons[S.job] : S.gear[s]]).filter(([, it]) => it);
+    h += `<p>You have <b style="color:#9fe0ff">✦ ${fmt(E.marks)}</b> Starmarks and <b>${countItem('aether_shard')}</b> Aether Shards.</p><div class="cinzel" style="color:#f1d891">Upgrade equipment <span class="minor">(+6% stats per level, up to +20)</span></div><div class="list" style="margin:4px 0 10px">${eq.map(([s, it]) => { const c = upgradeCost(it.up || 0); return `<div class="li"><span><b class="r-${ITEMS[it.id].rarity || 'common'}">${esc(ITEMS[it.id].name)}${upName(it)}</b> <span class="minor">${SLOT_NAMES[s]}</span></span>${(it.up || 0) >= 20 ? '<span class="minor">MAX</span>' : `<button class="btn small gold" data-up="${s}">+${(it.up || 0) + 1}: ✦${c.marks} + ${c.shards} shards</button>`}</div>`; }).join('')}</div>
+      <div class="cinzel" style="color:#f1d891">Wares</div><div class="list" style="margin-top:4px">${SHOP.map(x => { const own = x.own && x.own(); const lock = x.lvl && G.save.jobs[G.save.job].lvl < x.lvl; return `<div class="li${own || lock ? ' dis' : ''}"><span><b>${esc(x.name)}</b> <span class="minor">${esc(x.desc)}${lock ? ' (level ' + x.lvl + ')' : ''}</span></span>${own ? '<span class="minor">Owned</span>' : lock ? '' : `<button class="btn small" data-buy="${x.id}">✦ ${x.cost}</button>`}</div>`; }).join('')}</div>`;
+  }
+  W.body.innerHTML = h;
+  const qa = s => W.body.querySelectorAll(s);
+  qa('[data-lt]').forEach(e => e.onclick = () => { UI.logTab = e.dataset.lt; UI.renderLog(); });
+  const sp = W.body.querySelector('#lgSpire'); if (sp) sp.onclick = () => enterSpire(1);
+  qa('[data-sp]').forEach(b => b.onclick = () => enterSpire(+b.dataset.sp));
+  qa('[data-track]').forEach(b => b.onclick = () => { G.save.focusHunt = G.save.focusHunt === b.dataset.track ? null : b.dataset.track; GUIDE.t = 0; UI.renderLog(); });
+  qa('[data-title]').forEach(b => b.onclick = () => { G.save.title = b.dataset.title || null; UI.renderLog(); });
+  qa('[data-pet]').forEach(b => b.onclick = () => { E.pet = E.pet === b.dataset.pet ? null : b.dataset.pet; UI.renderLog(); });
+  qa('[data-mount]').forEach(b => b.onclick = () => { G.save.mountCol = MOUNTS[b.dataset.mount][1]; if (G.player.mounted) { dismount(); mount(); } UI.renderLog(); });
+  qa('[data-up]').forEach(b => b.onclick = () => { upgradeGear(b.dataset.up); UI.renderLog(); });
+  qa('[data-buy]').forEach(b => b.onclick = () => { const x = SHOP.find(s => s.id === b.dataset.buy); if (E.marks < x.cost) return UI.err('Not enough Starmarks.'); E.marks -= x.cost; x.buy(); Sound.sfx.pickup(); saveGame(true); UI.renderLog(); });
+  if (!W.open) UI.open('advlog');
+};
+
+/* ---------------- Expedition Board: difficulties & the Spire ---------------- */
+UI.boardSel = {};
+UI.renderBoard = function () {
+  const W = this.win('board', 'Expedition Board', 600, null, 70); const P = G.player, S = G.save, E = eg(); const L = S.jobs[S.job].lvl;
+  const rows = Object.keys(DUNGEONS).map(k => {
+    const d = DUNGEONS[k]; const un = dungeonUnlocked(k); const ok = un && L >= d.lvl; const sel = UI.boardSel[k] || { mode: 'normal', n: Math.max(1, (E.mythic[k] || 0)) };
+    const hardOk = ok && L >= 30 && S.cleared[k], mythOk = hardOk && E.hard[k]; const maxN = (E.mythic[k] || 0) + 1;
+    return `<div class="li${ok ? '' : ' dis'}" data-k="${k}" style="flex-wrap:wrap"><span style="flex:1;min-width:220px"><b>${esc(d.name)}</b> <span class="minor">Lv ${d.lvl} · ${d.size} players${d.trial ? ' · Trial' : ''}${S.cleared[k] ? ' · Cleared ×' + S.cleared[k] : ''}${E.mythic[k] ? ' · Best Mythic +' + E.mythic[k] : ''}</span><br><span class="minor">${un ? esc(d.desc) : 'Locked — progress the main story.'}</span></span>
+      ${ok ? `<span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"><button class="btn small${sel.mode === 'normal' ? ' gold' : ''}" data-dm="normal">Normal</button><button class="btn small${sel.mode === 'hard' ? ' gold' : ''}" data-dm="hard"${hardOk ? '' : ' disabled title="Clear on Normal at level 30"'}>Hard</button><button class="btn small${sel.mode === 'mythic' ? ' gold' : ''}" data-dm="mythic"${mythOk ? '' : ' disabled title="Clear on Hard first"'}>Mythic${sel.mode === 'mythic' ? ' +' + sel.n : ''}</button>${sel.mode === 'mythic' ? `<button class="btn small" data-mn="-1">−</button><button class="btn small" data-mn="1"${sel.n >= maxN ? ' disabled' : ''}>+</button>` : ''}<button class="btn small gold" data-q="1">Queue</button></span>` : ''}</div>`;
+  }).join('');
+  const spire = `<div class="li${L >= 30 ? '' : ' dis'}"><span><b>The Endless Spire</b> <span class="minor">Lv 30 · random floors that never end · best floor ${E.spireBest}</span></span>${L >= 30 ? '<button class="btn small gold" id="bdSpire">Enter</button>' : ''}</div>`;
+  W.body.innerHTML = `<p class="minor">Your role: <b style="color:${ROLES[P.role].col}">${ROLES[P.role].name}</b> (${JOBS[P.job].name}). At level 30: <b>Hard</b> (tougher, gear pre-upgraded +3, Aether Shards) and <b>Mythic +N</b> (scales up with every level, which never stops, with better upgrades and more Starmarks).</p><div class="list">${rows}${spire}</div>${G.queue ? `<p>In queue for <b>${esc(DUNGEONS[G.queue.key] ? DUNGEONS[G.queue.key].name : '')}</b> ${G.queue.opts && G.queue.opts.diff.label ? '(' + esc(G.queue.opts.diff.label) + ')' : ''}. <button class="btn small" id="wq">Withdraw</button></p>` : ''}`;
+  W.body.querySelectorAll('[data-k]').forEach(r => { const k = r.dataset.k; const cur = () => UI.boardSel[k] || (UI.boardSel[k] = { mode: 'normal', n: Math.max(1, E.mythic[k] || 0) });
+    r.querySelectorAll('[data-dm]').forEach(b => b.onclick = () => { cur().mode = b.dataset.dm; this.renderBoard(); });
+    r.querySelectorAll('[data-mn]').forEach(b => b.onclick = () => { const c = cur(); c.n = clamp(c.n + +b.dataset.mn, 1, (E.mythic[k] || 0) + 1); this.renderBoard(); });
+    const q = r.querySelector('[data-q]'); if (q) q.onclick = () => { const c = cur(); queueExpedition(k); if (G.queue && G.queue.key === k) G.queue.opts = { diff: diffFor(c.mode, c.n) }; this.renderBoard(); }; });
+  const bs = W.body.querySelector('#bdSpire'); if (bs) bs.onclick = () => enterSpire(1);
+  const wq = W.body.querySelector('#wq'); if (wq) wq.onclick = () => { G.queue = null; this.dirtyQuests = true; this.renderBoard(); };
+};
+
+/* ---------------- guidance for long-term goals ---------------- */
+const _cg = computeGuide; computeGuide = function () {
+  const S = G.save; if (G.realm === 'world' && S.focusHunt) { const e = markEnts[S.focusHunt]; if (e && !e.dead && !e.removed) return { x: e.pos.x, z: e.pos.z, label: `Hunt: ${e.name} (Lv${e.lvl})` }; S.focusHunt = null; }
+  const g = _cg(); if (g || G.realm !== 'world') return g;
+  chalCheck(); const E = eg(); const k = E.chal.d.find(c => !c.done && c.type === 'kill'); if (k) { const sp = nearestOf(SPAWNS.filter(s => s.mob === k.target).map(s => ({ x: s.x, z: s.z, area: s.r })), G.player); if (sp) return Object.assign(sp, { label: `Daily: ${k.desc} (${k.prog}/${k.n})` }); }
+  const alive = HUNTS.map(h => markEnts[h.id]).filter(e => e && !e.dead && !e.removed && Math.abs(e.lvl - G.player.lvl) <= 6); const m = nearestOf(alive.map(e => ({ x: e.pos.x, z: e.pos.z, e })), G.player); if (m) return { x: m.x, z: m.z, label: `Hunt mark nearby: ${m.e.name} — open the Adventure Log (Y)` };
+  if (S.jobs[S.job].lvl >= 30) { const b = nearestOf(BOARD_NPCS.map(n => Object.assign(npcWorldPos(n), { npc: n })), G.player); return Object.assign(b, { label: 'Endgame: Mythic+ expeditions and the Endless Spire (Expedition Board), or open the Adventure Log (Y)' }); }
+  return null;
+};
+/* minimap: hunt marks */
+const _dmm2 = UI.drawMinimap.bind(UI); UI.drawMinimap = function () {
+  _dmm2(); if (G.realm !== 'world') return; const cv = $('#minimap'), g = cv.getContext('2d'), W = cv.width, P = G.player, sc = W / 170;
+  g.save(); g.beginPath(); g.arc(W / 2, W / 2, W / 2, 0, Math.PI * 2); g.clip();
+  for (const h of HUNTS) { const e = markEnts[h.id]; if (!e || e.dead || e.removed) continue; const x = W / 2 + (e.pos.x - P.pos.x) * sc, y = W / 2 + (e.pos.z - P.pos.z) * sc; if (Math.hypot(x - W / 2, y - W / 2) > W / 2) continue; g.fillStyle = RANK_COL[h.rank]; g.strokeStyle = '#000'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6, 0, 6.3); g.fill(); g.stroke(); g.fillStyle = '#000'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center'; g.fillText(h.rank, x, y + 3); }
+  g.restore();
+};
+/* titles on nameplates & shared with other players */
+const _np = netProfile; netProfile = function () { const p = _np(); p.title = G.save.title || ''; p.spire = eg().spireBest; return p; };
+
+/* ---------------- wiring ---------------- */
+let egClock = 0;
+function egTick(dt) {
+  if (!G.started || !G.save) return; petTick(dt); egClock -= dt; if (egClock > 0) return; egClock = 1;
+  const E = eg(); if (E.lastGold == null) E.lastGold = G.save.gold; if (G.save.gold > E.lastGold) stat('goldEarned', G.save.gold - E.lastGold); E.lastGold = G.save.gold;
+  G.player.title = G.save.title || ''; chalCheck(); huntTick(); achTick();
+  if (UI.dirtyLog && UI.wins.advlog && UI.wins.advlog.open) { UI.dirtyLog = false; UI.renderLog(); }
+}
+const _sg3 = startGame; startGame = function (s, n) {
+  _sg3(s, n); eg(); chalCheck(); G.player.recalc();
+  const mb = $('#menuBar'); if (mb && !$('#mbLog')) { const b = el('div', 'mb', IS_TOUCH ? 'Log' : 'Log<span>Y</span>'); b.id = 'mbLog'; b.title = 'Adventure Log: challenges, hunts, Spire, achievements, collection, shop'; b.onclick = () => UI.toggle('advlog', () => UI.renderLog()); mb.insertBefore(b, mb.children[IS_TOUCH ? 1 : 5] || null); }
+  setTimeout(() => UI.log('<b>Adventure Log (Y):</b> daily and weekly challenges, hunt marks, the Endless Spire, achievements, companions and the Starmark shop.', 'sys'), 1500);
+};
+addEventListener('keydown', e => { if (!G.started || (document.activeElement && document.activeElement.tagName === 'INPUT')) return; if (e.key.toLowerCase() === 'y' && !e.repeat) UI.toggle('advlog', () => UI.renderLog()); });
+const _rs3 = UI.renderSystem; UI.renderSystem = function () { _rs3.call(UI); const W = UI.wins.sys; const row = W.body.querySelector('[data-open]'); if (row) { const b = el('button', 'btn small gold', 'Adventure Log'); b.onclick = () => { UI.close('sys'); UI.renderLog(); }; row.parentNode.insertBefore(b, row); } };
 
 </script>
 </body>

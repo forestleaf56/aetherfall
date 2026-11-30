@@ -137,7 +137,7 @@ function onMsg(c, m) {
   const P = c.p, S = c.s;
   switch (m.t) {
     case 'st': Object.assign(S, { x: +m.x || 0, y: +m.y || 0, z: +m.z || 0, r: +m.r || 0, a: clean(m.a, 12), m: !!m.m, hp: m.hp | 0, mhp: m.mhp | 0, realm: m.realm === 'inst' ? 'inst' : 'world', zone: clean(m.zone, 40), tg: m.tg | 0 }); break;
-    case 'profile': P.look = m.look || P.look; P.job = clean(m.job, 20); P.lvl = m.lvl | 0; P.gear = m.gear || P.gear; P.ilvl = m.ilvl | 0; P.jobs = m.jobs || P.jobs; broadcast({ t: 'pj', p: pub(c) }, c); { const p = partyOf(c.id); if (p) pushParty(p); } pushFriendsOf(c.id); break;
+    case 'profile': P.look = m.look || P.look; P.job = clean(m.job, 20); P.lvl = m.lvl | 0; P.gear = m.gear || P.gear; P.ilvl = m.ilvl | 0; P.jobs = m.jobs || P.jobs; P.title = clean(m.title, 40); P.spire = m.spire | 0; broadcast({ t: 'pj', p: pub(c) }, c); { const p = partyOf(c.id); if (p) pushParty(p); } pushFriendsOf(c.id); break;
     case 'chat': {
       const text = clean(m.text, 200).trim(); if (!text) return; const msg = { t: 'chat', ch: m.ch, from: P.name, fromId: c.id, text };
       if (m.ch === 'say') { for (const o of clients.values()) if (o.ready && o.s.realm === S.realm && Math.hypot(o.s.x - S.x, o.s.z - S.z) < 60) send(o, msg); }

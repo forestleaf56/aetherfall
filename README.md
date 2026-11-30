@@ -19,6 +19,22 @@ An original open-world fantasy MMORPG-style game in a single file: open `index.h
 
 To play in the browser without downloading, enable GitHub Pages for this repository (Settings → Pages → deploy from the `main` branch, root folder).
 
+## Long-term content (endgame)
+
+Open the **Adventure Log** with **Y**, the **Log** button, Menu → Log on touch, or Start → Adventure Log on a controller.
+
+- **Daily and weekly challenges:** three new goals each day and each week, generated for your level. They reward Starmarks, experience, gold and Aether Shards, plus a bonus for finishing all three dailies.
+- **Hunt marks:** 9 named elites (ranks B, A and S, three per zone) that return on real-time timers from 6 minutes to an hour, even while you're offline. They're shown on the minimap and can be tracked with the waypoint. Each can drop a rare companion.
+- **Hard and Mythic+ expeditions** (level 30): every dungeon and the trial at level 30. Hard drops gear already upgraded to +3, plus Aether Shards. **Mythic +N** has no top level: each step makes enemies tougher and gives better pre-upgraded gear and more Starmarks. Your best level per dungeon is recorded.
+- **The Endless Spire** (level 30): randomly generated floors that never end, getting tougher each floor, with a boss every 5. You can start at your recent checkpoint floors. Rewards are Starmarks, shards and upgraded gear.
+- **Gear upgrades:** spend Starmarks and Aether Shards to raise any equipped piece up to +20 (+6% stats per level).
+- **Mastery:** after level 30, all experience goes into Mastery levels, which have no cap (+0.5% power and vitality each, with Starmarks every 5 levels).
+- **91 achievements** covering combat, quests, every job, Hard/Mythic, the Spire, hunts, rifts, crafting, gathering, gold, challenges, collections, friends and parties. Many award **titles**, which show on your nameplate to other players.
+- **Collection:** 14 companion pets that follow you, 8 mount colors, and titles. Each piece comes from a hunt, an achievement, a Spire milestone or the shop.
+- **Starmark Shop:** gear upgrades, Aether Shards, potions, item-level-40 equipment caches, companions, mount colors and a title.
+
+Rough time to complete everything: roughly 40–50 hours for the story, all jobs, crafting and gear, plus open-ended Mythic+, Spire, Mastery and collection goals that don't run out.
+
 ## Multiplayer: one shared world, nothing to host
 
 Open `index.html` from anywhere (a downloaded file, GitHub Pages, any web host) and you're online. There's no server to run and nothing to install. Every copy of the game connects to free public MQTT relays over secure WebSockets (EMQX, HiveMQ and Mosquitto, with automatic failover), the same approach Breeze chat in Cirrus uses.
